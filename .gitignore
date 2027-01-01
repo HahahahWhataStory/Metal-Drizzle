@@ -1,0 +1,7 @@
+/target
+
+*.nes
+/assets/
+/assets.partial/
+/settings.json
+/tools
