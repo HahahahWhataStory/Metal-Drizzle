@@ -1,0 +1,95 @@
+name: Test
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      package:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            platform: linux-x86_64
+          - os: windows-2025
+            platform: windows-x86_64
+          - os: macos-15
+            platform: macos-universal
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Install Linux audio dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config
+
+      - name: Set up stable Rust
+        run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+
+      - name: Check formatting
+        if: runner.os == 'Linux'
+        run: cargo +stable fmt --all --check
+
+      - name: Lint
+        run: cargo +stable clippy --locked --all-targets -- -D warnings
+
+      # The ignored tests require local resources such as the cartridge dump.
+      - name: Test
+        run: cargo +stable test --locked --all-targets
+
+      - name: Build release
+        if: inputs.package
+        run: cargo +stable build --release --locked --bin metal-drizzle
+
+      - name: Package Windows
+        if: inputs.package && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path dist
+          Compress-Archive -Path target/release/metal-drizzle.exe -DestinationPath dist/metal-drizzle-${{ matrix.platform }}.zip
+
+      - name: Package Linux
+        if: inputs.package && runner.os == 'Linux'
+        run: |
+          mkdir dist
+          tar -czf dist/metal-drizzle-${{ matrix.platform }}.tar.gz -C target/release metal-drizzle
+
+      - name: Package macOS for Apple Silicon and Intel
+        if: inputs.package && runner.os == 'macOS'
+        run: |
+          rustup target add --toolchain stable x86_64-apple-darwin
+          cargo +stable build --release --locked --bin metal-drizzle --target x86_64-apple-darwin
+          mkdir dist universal
+          lipo -create target/release/metal-drizzle target/x86_64-apple-darwin/release/metal-drizzle -output universal/metal-drizzle
+          lipo -verify_arch arm64 universal/metal-drizzle
+          lipo -verify_arch x86_64 universal/metal-drizzle
+          codesign --force --sign - universal/metal-drizzle
+          tar -czf dist/metal-drizzle-${{ matrix.platform }}.tar.gz -C universal metal-drizzle
+
+      - name: Upload release archive
+        if: inputs.package
+        uses: actions/upload-artifact@v6
+        with:
+          name: metal-drizzle-${{ matrix.platform }}
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0
