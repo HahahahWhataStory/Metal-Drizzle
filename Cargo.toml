@@ -6,7 +6,6 @@ edition = "2024"
 [dependencies]
 bytemuck = { version = "1.25", features = ["derive"] }
 cpal = "0.15.3"
-libloading = "0.8.9"
 png = "0.18"
 pollster = "1.0"
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
@@ -23,3 +22,14 @@ features = ["std", "wgsl", "metal", "vulkan"]
 # Vulkan runs on top of Metal through MoltenVK.
 [target.'cfg(target_os = "macos")'.dependencies]
 wgpu = { version = "31.0.1", default-features = false, features = ["vulkan-portability"] }
+
+# DirectInput and the HID devices of controllers.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Devices_DeviceAndDriverInstallation", "Win32_Devices_HumanInterfaceDevice", "Win32_System_LibraryLoader"] }
+
+[target.'cfg(target_os = "macos")'.build-dependencies]
+cc = "1"
+
+# Only reads controllers. Built from source and linked into the program.
+[target.'cfg(target_os = "linux")'.dependencies]
+sdl2 = { version = "0.38", features = ["bundled", "static-link"] }

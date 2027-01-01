@@ -95,6 +95,48 @@ impl Hardware {
         Some(view_left(scroll, stage.width, self.video.width) + spare / 2)
     }
 
+    /// Whether the player is on the way to the next part of a stage. Only the
+    /// player is visible until that part is loaded.
+    pub(super) fn between_stages(&self) -> bool {
+        self.ram[STAGE_CONTINUES] >= 128
+            && matches!(
+                (self.ram[MODE], self.ram[SUBMODE]),
+                (mode::PLAY, 2) | (mode::INTRO, _)
+            )
+    }
+    /// The place of the original picture in a wide one between two stages. It
+    /// moves from the end of the last stage to the start of the next, along with
+    /// the player, who walks from the right to the left.
+    pub fn passage(&self, width: u32) -> Option<i32> {
+        /// Where the player starts to walk, and how far.
+        const START: i32 = 0xe4;
+        const WAY: i32 = START - 4;
+        let spare = width as i32 - SCREEN;
+        if !self.wide || spare <= 0 || !self.between_stages() {
+            return None;
+        }
+        let level = self.ram[LEVEL];
+        let origin = |level: u8, at_end: bool| {
+            let stage = self.data.stage(level);
+            if !stage.scrolls() {
+                return spare / 2;
+            }
+            let camera = if at_end {
+                stage.width as i32 * 32 - SCREEN
+            } else {
+                0
+            };
+            camera - view_left(camera, stage.width, width)
+        };
+        let next = origin(level, false);
+        if self.ram[MODE] != mode::PLAY {
+            return Some(next);
+        }
+        let last = origin(level.checked_sub(1)?, true);
+        let left = (self.video.sprites.player - (START - WAY)).clamp(0, WAY);
+        Some(next + (last - next) * left / WAY)
+    }
+
     /// Whether the object colors are complete, and not in the middle of a fade.
     fn steady_colors(&self) -> bool {
         (0..16).all(|i| i % 4 == 3 || self.ram[i] == self.ram[PALETTE_BACKUP + i])
@@ -267,6 +309,9 @@ impl Machine {
         let list = &mut self.hw.video.next_sprites;
         list.sprites = sprites.collect();
         list.list.copy_from_slice(&after[OAM_Y..COLLISION_GRID]);
+        let camera = u16::from_le_bytes([after[CAMERA_XLO], after[CAMERA_XLO + 1]]);
+        let player = u16::from_le_bytes([after[OBJ_XLO], after[OBJ_XHI]]);
+        list.player = i32::from(player) - i32::from(camera);
 
         self.hw.ram = before;
         self.hw.ram[OAM_Y..COLLISION_GRID].fill(HIDDEN);
@@ -442,6 +487,84 @@ mod tests {
         }
         println!("{more} of {frames} frames did not fit in the original list");
         assert!(more > 0);
+    }
+    /// The player walks from one part of a stage to the next without jumps, and
+    /// stays on the same side in a mirrored game.
+    #[test]
+    #[ignore = "requires local US cartridge"]
+    fn player_walks_smoothly_between_stages() {
+        let mut walks = 0;
+        for stage in 0..STAGES as u8 - 1 {
+            for mirror in [false, true] {
+                let [mut game] = games();
+                // On the way to a boss, the player is not visible.
+                let data = &game.hw.data;
+                if !data.stage(stage).scrolls() || data.stage(stage + 1).number[1] == 0 {
+                    continue;
+                }
+                game.hw.wide = true;
+                game.hw.video.width = MAX_WIDTH;
+                game.hw.extra.mirror = mirror;
+                game.hw.cheats.toggle(Cheat::Invincible);
+                let (mut playing, mut left) = (0, false);
+                let mut before: Option<f32> = None;
+                let mut walked = false;
+                for f in 0..1200 {
+                    if f == 40 {
+                        game.select_stage(stage);
+                    }
+                    let ram = &mut game.hw.ram;
+                    let play = ram[MODE] == mode::PLAY && ram[SUBMODE] == 0;
+                    playing += u32::from(f > 60 && play && game.pending.is_none());
+                    if playing == 20 && !left {
+                        // Leave right away, as if at the end of the stage.
+                        left = true;
+                        let end = game.hw.ptr(CAMERA_END);
+                        let [lo, hi] = (end + 0xe4).to_le_bytes();
+                        game.hw.put_ptr(CAMERA_XLO, end);
+                        game.hw.ram[OBJ_XLO] = lo;
+                        game.hw.ram[OBJ_XHI] = hi;
+                        game.hw.ram[SUBMODE] = 1;
+                    }
+                    game.frame(0).unwrap();
+                    let hw = &game.hw;
+                    if !left || hw.ram[LEVEL] == stage {
+                        continue;
+                    }
+                    if hw.ram[MODE] == mode::PLAY && hw.ram[SUBMODE] == 0 {
+                        break;
+                    }
+                    // Buffers 8 to 15 hold the colors of the player.
+                    let colors = &hw.video.palette[16..24];
+                    let visible = (0..8).any(|i| i % 4 != 0 && colors[i] != 15);
+                    if !visible || hw.video.sprites.sprites.is_empty() {
+                        before = None;
+                        continue;
+                    }
+                    let scene = crate::scene::Scene::display(hw, MAX_WIDTH);
+                    let x = scene.quads[0].at[0];
+                    if let Some(before) = before {
+                        let step = if mirror { x - before } else { before - x };
+                        assert!(
+                            (-1. ..=24.).contains(&step),
+                            "stage {stage} mirror {mirror} frame {f}: {before} to {x}"
+                        );
+                    } else {
+                        let x = if mirror {
+                            428. - x - scene.quads[0].size[0]
+                        } else {
+                            x
+                        };
+                        assert!(x > 380., "stage {stage} mirror {mirror} starts at {x}");
+                    }
+                    walked = true;
+                    before = Some(x);
+                }
+                walks += u32::from(walked);
+                println!("stage {stage} mirror {mirror}: walked {walked}, ends at {before:?}");
+            }
+        }
+        assert!(walks >= 6, "{walks}");
     }
     #[test]
     fn view_stops_at_the_ends_of_a_stage() {

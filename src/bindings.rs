@@ -49,7 +49,7 @@ const DEVICES: [(Device, &str); 3] = [
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Source {
     Key(KeyCode),
-    /// Numbered as in SDL.
+    /// Numbered as in SDL, which the first settings files came from.
     Button(u8),
     /// One direction of an axis. Down and right are positive.
     Axis(u8, bool),
@@ -63,7 +63,6 @@ pub enum Way {
     Down,
     Left,
 }
-/// In the order of SDL's bits.
 pub const WAYS: [(Way, &str); 4] = [
     (Way::Up, "up"),
     (Way::Right, "right"),

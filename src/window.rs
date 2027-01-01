@@ -92,9 +92,7 @@ pub fn run(
             .ok(),
         trace,
         menu: Menu::default(),
-        controllers: Controllers::start()
-            .map_err(|e| eprintln!("Continuing without controllers: {e}"))
-            .ok(),
+        controllers: None,
         bindings: saved.bindings.clone(),
         pad_in_use: false,
         repeat: None,
@@ -177,6 +175,9 @@ impl App {
         let window = Arc::new(window.map_err(|e| e.to_string())?);
         window.set_cursor_visible(!fullscreen);
         let screen = Screen::open(window.clone(), self.graphics, &self.game.hw.video.chr)?;
+        self.controllers = Controllers::start(&window)
+            .map_err(|e| eprintln!("Continuing without controllers: {e}"))
+            .ok();
         self.screen = Some((window, screen));
         self.deadline = Instant::now();
         Ok(())
@@ -188,7 +189,10 @@ impl App {
     /// One sixtieth of a second. Returns false when the player quits.
     fn step(&mut self) -> Result<bool, String> {
         let keys = std::mem::take(&mut self.pressed);
-        let mut buttons = self.controllers.as_mut().map_or(Vec::new(), |c| c.poll());
+        let mut buttons = self
+            .controllers
+            .as_mut()
+            .map_or(Vec::new(), |c| c.poll(self.focused));
         if !self.focused {
             buttons.clear();
         }

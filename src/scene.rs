@@ -46,8 +46,8 @@ pub struct View {
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct Quad {
-    at: [f32; 2],
-    size: [f32; 2],
+    pub(crate) at: [f32; 2],
+    pub(crate) size: [f32; 2],
     /// Width and height in cells.
     grid: [u32; 2],
     /// The first cell, or the color of a solid quad.
@@ -429,16 +429,19 @@ impl Scene {
             .filter(|&(level, _)| spare > 0 && hw.wide_stage() && level == hw.ram[LEVEL]);
         // The tile column at the left edge, and the place of the original picture.
         let (left, origin);
+        let passage = hw.passage(width).filter(|_| stage.is_none());
         if let Some((level, at)) = stage {
             left = view_left(at, hw.data.stage(level).width, width);
             origin = at - left;
             scene.view.background = [0, width as i32];
         } else {
-            origin = spare / 2;
+            origin = passage.unwrap_or(spare / 2);
             left = i32::from(video.scroll[0]) + 256 * i32::from(video.ctrl & 1) - origin;
             let clip = |shown: u8| [origin + if shown != 0 { 0 } else { 8 }, origin + W as i32];
             scene.view.background = clip(video.mask & 2);
-            scene.view.sprites = clip(video.mask & 4);
+            if passage.is_none() {
+                scene.view.sprites = clip(video.mask & 4);
+            }
         }
         let top = usize::from(video.scroll[1]) + 240 * usize::from(video.ctrl >> 1 & 1);
         scene.view.fine = [left.rem_euclid(8) as u32, top as u32 % 8];

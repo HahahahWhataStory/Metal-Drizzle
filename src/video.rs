@@ -65,6 +65,8 @@ pub struct SpriteList {
     pub hud: Vec<Metasprite>,
     /// The original list that this one replaces.
     pub list: [u8; 256],
+    /// Where the player is, from the left edge of the original picture.
+    pub player: i32,
 }
 impl Default for SpriteList {
     fn default() -> Self {
@@ -72,6 +74,7 @@ impl Default for SpriteList {
             sprites: Vec::new(),
             hud: Vec::new(),
             list: [0; 256],
+            player: 0,
         }
     }
 }

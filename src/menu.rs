@@ -322,7 +322,7 @@ impl Menu {
             return help.into();
         }
         match controls.pad {
-            _ if !controls.available => "INSTALL SDL3 TO USE CONTROLLERS".into(),
+            _ if !controls.available => "CONTROLLERS ARE NOT AVAILABLE".into(),
             None => "NO CONTROLLER CONNECTED".into(),
             Some(pad) => {
                 let name = pad.name.to_uppercase();

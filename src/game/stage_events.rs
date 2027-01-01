@@ -96,15 +96,13 @@ impl Machine {
             }
             0x03 | 0x04 => h.place_event(event),
             0x05 => self.surround_player(),
-            0x06 => {
-                if h.ram[BOSS_WORK] == 0 {
-                    h.ram[BOSS_WORK] = 0x40;
-                    let kind = h.lookup(tables::EVENT_KINDS, event);
-                    self.create(kind, |h, slot| {
-                        h.place_event(event);
-                        h.place_at_event(slot);
-                    });
-                }
+            0x06 if h.ram[BOSS_WORK] == 0 => {
+                h.ram[BOSS_WORK] = 0x40;
+                let kind = h.lookup(tables::EVENT_KINDS, event);
+                self.create(kind, |h, slot| {
+                    h.place_event(event);
+                    h.place_at_event(slot);
+                });
             }
             0x07 => {
                 let stage = h.ram[LEVEL] & 7;

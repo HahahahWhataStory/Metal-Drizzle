@@ -19,7 +19,7 @@ pub(crate) struct Extra {
     on_extra: bool,
     held: u8,
     pub(super) rush: bool,
-    mirror: bool,
+    pub(super) mirror: bool,
     supply: Option<Supply>,
     battle: Option<Battle>,
     /// The title, while the alert before a battle uses its memory.
@@ -301,7 +301,7 @@ impl Hardware {
         match mode {
             mode::PLAY | mode::PAUSE | mode::BOSS_DEFEAT => true,
             mode::LOST_LIFE => r[SUBMODE] < 4,
-            mode::INTRO => self.video.stage_view().is_some(),
+            mode::INTRO => self.between_stages() || self.video.stage_view().is_some(),
             mode::STAGE_CLEAR => matches!(r[SUBMODE],0..=5|14..=16|18..=19),
             _ => false,
         }
