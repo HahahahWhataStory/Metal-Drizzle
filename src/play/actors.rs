@@ -1,9 +1,6 @@
 //! Run the current stage event, then visit live actors back to front.
+use crate::machine::{Hardware, Machine};
 use crate::ram::*;
-use crate::{
-    machine::{Hardware, Machine},
-    routines::tables,
-};
 
 fn tick_freeze(r: &mut [u8]) {
     if r[FREEZE] != 0 {
@@ -116,36 +113,13 @@ impl Hardware {
 }
 
 impl Machine {
-    pub(super) fn actor_frame(&mut self) -> Result<(), String> {
-        let index = self.hw.ram[STAGE_EVENT].wrapping_mul(2);
-        let event = self
-            .hw
-            .data
-            .entry(tables::STAGE_EVENTS, u16::from(index / 2));
-        self.hw.put_ptr(HANDLER_PTR, event);
-        self.reg.x = index;
-        self.reg.carry = false;
-        self.reg.a = self.reg.nz((event >> 8) as u8);
-        self.stage_event(event)?;
+    pub(super) fn actor_frame(&mut self) {
+        let event = self.hw.ram[STAGE_EVENT] & 127;
+        self.stage_event(event);
         tick_freeze(&mut self.hw.ram);
         tick_clocks(&mut self.hw.ram);
-        self.update_objects()?;
+        self.update_objects();
         self.hw.finish_actors(false);
-        Ok(())
-    }
-    pub(super) fn secondary_actor(&mut self) -> u16 {
-        let slot = self.hw.ram[OBJECT_SLOT];
-        let kind = self.hw.ram[OBJ_TYPE + slot as usize];
-        let handler = self
-            .hw
-            .data
-            .entry(tables::SECONDARY_UPDATES, u16::from(kind & 127));
-        self.hw.put_ptr(HANDLER_PTR, handler);
-        self.reg.carry = kind >= 128;
-        self.reg.x = slot;
-        self.reg.a = (handler >> 8) as u8;
-        self.reg.y = self.reg.nz(0);
-        handler
     }
 }
 

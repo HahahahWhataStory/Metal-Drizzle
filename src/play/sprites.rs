@@ -1,50 +1,26 @@
 use crate::ram::*;
 use crate::{
-    machine::Machine,
-    routines::{at, tables},
+    machine::{Hardware, Machine},
+    tables,
 };
 const DEFEATED: u8 = 128;
 
 impl Machine {
-    pub(super) fn update_objects(&mut self) -> Result<(), String> {
+    pub(super) fn update_objects(&mut self) {
         self.hw.ram[OBJECT_SLOT] = 23;
         while self.hw.ram[OBJECT_SLOT] != 0 {
             let slot = self.hw.ram[OBJECT_SLOT] as usize;
             let ram = &self.hw.ram;
-            self.reg.x = slot as u8;
             let frozen = slot >= 4 && ram[FREEZE] >= 128 && ram[OBJ_POSE + slot] < 128;
             if ram[OBJ_ACTIVE + slot] != 0 && !frozen {
-                let kind = ram[OBJ_TYPE + slot];
-                let special = kind >= 128;
-                let table = if special {
-                    tables::SPECIAL_UPDATES
-                } else {
-                    tables::OBJECT_UPDATES
-                };
-                let offset = (kind & 127) * 2;
-                let handler = self.hw.data.entry(table, u16::from(kind & 127));
-                self.hw.put_ptr(HANDLER_PTR, handler);
                 let terrain = self.hw.terrain_around(slot);
-                self.reg.y = offset;
-                self.reg.carry = special;
-                self.reg.a = self.reg.nz((handler >> 8) as u8);
-                self.call(
-                    handler,
-                    if special {
-                        at::ACTORS_82BB
-                    } else {
-                        at::ACTORS_82A5
-                    },
-                )?;
+                self.update_object(slot);
                 self.hw.restore_terrain(terrain);
             }
             self.hw.ram[OBJECT_SLOT] -= 1;
         }
-        self.reg.nz(0);
-        Ok(())
     }
     pub(super) fn build_sprites(&mut self) -> Result<(), String> {
-        let group = self.hw.ram[ACTIVE_GROUP];
         let defs = self.hw.data.entry(tables::SPRITES_ROOT, 0);
         self.hw.put_ptr(SPRITE_TABLE_PTR, defs);
         let ram = &mut self.hw.ram;
@@ -52,8 +28,7 @@ impl Machine {
         let ascending = ram[SPRITE_PASS] & 1 != 0;
         let limit = ram[OAM_BOUNDARY];
         ram[OAM_Y + limit as usize] = 240;
-        ram[WORK61] = limit.wrapping_add(4);
-        self.reg.y = ram[WORK61];
+        ram[SPRITE_CURSOR] = limit.wrapping_add(4);
         for i in 0..OBJECT_SLOTS {
             let slot = if ascending { i } else { OBJECT_SLOTS - 1 - i };
             let active = self.hw.ram[OBJ_ACTIVE + slot];
@@ -64,80 +39,52 @@ impl Machine {
             } else if active == 0 {
                 continue;
             }
-            self.reg.x = slot as u8;
-            self.draw_slot(
-                slot,
-                match (ascending, slot == 0) {
-                    (true, true) => at::COMMON_EBE1,
-                    (true, false) => at::COMMON_EBEA,
-                    (false, true) => at::COMMON_EBA2,
-                    (false, false) => at::COMMON_EB91,
-                },
-            )?;
-            if self.reg.y == limit {
+            let place = self.hw.screen_place(slot);
+            self.hw.draw_slot_at(slot, place)?;
+            if self.hw.ram[SPRITE_CURSOR] == limit {
                 break;
             }
         }
-        let mut cursor = self.hw.ram[WORK61];
+        let mut cursor = self.hw.ram[SPRITE_CURSOR];
         if cursor != limit && self.hw.ram[HUD_HIDDEN] < 128 {
-            cursor = self.draw_hud(cursor, limit);
+            cursor = self.hw.draw_hud(cursor, limit);
         }
         while cursor != limit {
             self.hw.ram[OAM_Y + cursor as usize] = 240;
             cursor = cursor.wrapping_add(4)
         }
         self.hw.ram[OAM_BOUNDARY] = limit.wrapping_add(48);
-        self.select_group(group);
         Ok(())
+    }
+
+    pub(super) fn refresh_objects(&mut self) {
+        self.load_enemies();
+        let h = &mut self.hw;
+        let (left, right) = h.view_edges();
+        h.ram[GAME_TICK] = h.ram[GAME_TICK].wrapping_add(1);
+        h.put_ptr(CULL_LEFT, left.wrapping_sub(64));
+        h.put_ptr(CULL_RIGHT, right.wrapping_add(64));
+        for slot in (1..OBJECT_SLOTS).rev() {
+            if h.ram[OBJ_ACTIVE + slot] >= 128 {
+                h.cull_object(slot);
+            }
+            if h.ram[OBJ_ACTIVE + slot] != 0 {
+                let terrain = h.terrain_around(slot);
+                h.move_object(slot);
+                h.check_contacts(slot);
+                h.object_gravity(slot);
+                h.restore_terrain(terrain);
+            }
+        }
     }
 }
-impl Machine {
-    pub(super) fn refresh_objects(&mut self) -> Result<(), String> {
-        self.load_enemies()?;
-        let (left, right) = self.hw.view_edges();
-        self.hw.ram[GAME_TICK] = self.hw.ram[GAME_TICK].wrapping_add(1);
-        self.hw.put_ptr(CULL_LEFT, left.wrapping_sub(64));
-        self.hw.put_ptr(CULL_RIGHT, right.wrapping_add(64));
-        let group = self.hw.ram[ACTIVE_GROUP];
-        for slot in (1..OBJECT_SLOTS).rev() {
-            let index = OBJ_ACTIVE + slot;
-            self.reg.x = slot as u8;
-            self.reg.a = self.hw.ram[index];
-            if self.reg.a >= 128 {
-                self.hw.cull_object(slot);
-            }
-            self.reg.a = self.hw.ram[index];
-            if self.reg.a != 0 {
-                let terrain = self.hw.terrain_around(slot);
-                self.move_object();
-                self.check_contacts(slot)?;
-                self.object_gravity(slot);
-                self.hw.restore_terrain(terrain);
-            }
-        }
-        self.reg.x = 0;
-        self.select_group(group);
-        Ok(())
-    }
 
-    pub(super) fn free_slot(&mut self) {
-        let slots = &self.hw.ram[OBJ_ACTIVE..OBJ_ACTIVE + OBJECT_SLOTS];
-        if let Some(i) = slots.iter().rposition(|&active| active == 0) {
-            self.reg.x = i as u8;
-            self.reg.a = 0;
-            self.reg.compare(i as u8, 4);
-        } else {
-            self.reg.x = self.reg.nz(255);
-            self.reg.a = slots[0];
-            self.reg.carry = false;
-        }
-    }
-
+impl Hardware {
     // Standard sprite cells form an 8 by 16 pixel grid. Preserve the scratch
     // coordinates because callers inspect them after a clipped or full list.
-    fn emit_cells(&mut self, explicit_attrs: bool) {
-        let h = &mut self.hw;
-        let mut cursor = h.ram[WORK61];
+    fn emit_cells(&mut self, explicit_attrs: bool) -> u8 {
+        let h = self;
+        let mut cursor = h.ram[SPRITE_CURSOR];
         let mut x = h.ptr(SCREEN_X);
         let mut y = h.ptr(SCREEN_Y);
         let origin = h.ptr(SPRITE_ORIGIN);
@@ -195,21 +142,55 @@ impl Machine {
         }
         h.put_ptr(SCREEN_X, x);
         h.put_ptr(SCREEN_Y, y);
-        self.reg.x = cursor;
+        cursor
+    }
+}
+
+impl Hardware {
+    /// Where the upper left corner of an object is on the screen. The address of
+    /// the sprite definitions must be in place.
+    pub(super) fn screen_place(&mut self, slot: usize) -> (u16, u16) {
+        let (world_x, world_y) = self.object_position(slot);
+        let x = world_x.wrapping_sub(self.ptr(CAMERA_XLO));
+        let camera = u16::from(self.ram[CAMERA_YLO]);
+        let loops = self.ram[VERTICAL_WRAP] != 0;
+        let kind = self.ram[OBJ_TYPE + slot];
+        if kind >= 128 {
+            let y = if loops {
+                ((world_y & 255) + 240 - camera) % 240
+            } else {
+                world_y.wrapping_sub(camera)
+            };
+            return (x, y);
+        }
+        let def = self.word(self.ptr(SPRITE_TABLE_PTR).wrapping_add(2 * u16::from(kind)));
+        let pair = self.ram[OBJ_POSE + slot].wrapping_mul(2);
+        let dx = self.read(def + u16::from(pair.wrapping_add(0x7d)));
+        let dy = if self.ram[OBJ_RENDER_FLAGS + slot] & 128 == 0 {
+            self.read(def + u16::from(pair.wrapping_add(0x7e)))
+        } else {
+            0
+        };
+        let y = if loops {
+            ((world_y & 255) + u16::from(dy) + 240 - camera) % 240
+        } else {
+            world_y.wrapping_add(dy.into())
+        };
+        (x.wrapping_add(dx.into()), y)
     }
 }
 
 /// Resolve a pose and its frame into a row-major grid of tile numbers.
 /// High-bit object types use independent renderers in the fixed bank.
-impl Machine {
-    pub(super) fn draw_slot(&mut self, slot: usize, back: u16) -> Result<(), String> {
-        let h = &mut self.hw;
+impl Hardware {
+    /// Draw an object at any place of the screen.
+    pub(super) fn draw_slot_at(&mut self, slot: usize, (x, y): (u16, u16)) -> Result<(), String> {
+        let h = &mut *self;
         let kind = h.ram[OBJ_TYPE + slot];
         h.ram[OBJECT_SLOT] = slot as u8;
-        h.ram[WORK61] = self.reg.y;
         h.ram[SPRITE_ATTRIBUTES] = 0;
         if kind >= 128 {
-            return self.special_sprite(slot, kind, back);
+            return self.special_sprite(slot, kind, (x, y));
         }
         let def = h.word(h.ptr(SPRITE_TABLE_PTR).wrapping_add(2 * kind as u16));
         h.put_ptr(SPRITE_DEF_PTR, def);
@@ -248,21 +229,6 @@ impl Machine {
         h.ram[COLUMNS_LEFT] = width;
         h.ram[ROWS_LEFT] = height;
         h.ram[TILE_COUNT] = count as u8;
-        let (world_x, world_y) = h.object_position(slot);
-        let dx = h.read(field(0x7d, pair));
-        let dy = if flags & 128 == 0 {
-            h.read(field(0x7e, pair))
-        } else {
-            0
-        };
-        let x = world_x
-            .wrapping_sub(h.ptr(CAMERA_XLO))
-            .wrapping_add(dx as u16);
-        let y = if h.ram[VERTICAL_WRAP] == 0 {
-            world_y.wrapping_add(dy as u16)
-        } else {
-            ((world_y & 255) + dy as u16 + 240 - h.ram[CAMERA_YLO] as u16) % 240
-        };
         h.put_ptr(SCREEN_X, x);
         h.put_ptr(SCREEN_Y, y);
         h.put_ptr(SPRITE_ORIGIN, x);
@@ -273,7 +239,6 @@ impl Machine {
             pose.wrapping_mul(8)
         };
         let frame = first.wrapping_add(h.ram[OBJ_FRAME + slot]);
-        h.ram[WORK5F] = frame;
         let sequence = h.read(field(13, frame));
         let table = def + 0xcd;
         let tiles = h.word(table + sequence.wrapping_mul(2) as u16);
@@ -294,23 +259,11 @@ impl Machine {
                     h.read(tiles.wrapping_add((sy * w + sx) as u16));
             }
         }
-        // The single-axis flip routines also leave scratch counters behind.
-        match flags & 192 {
-            64 => {
-                h.ram[WORK7B] = (count + w) as u8;
-                h.ram[BOX_DY] = 0
-            }
-            128 => {
-                h.ram[WORK7B] = 0;
-                h.ram[BOX_DY] = 0
-            }
-            _ => {}
-        }
-        self.emit_cells(false);
-        let r = &mut self.hw.ram;
-        let visible = self.reg.x != r[WORK61];
+        let cursor = self.emit_cells(false);
+        let r = &mut self.ram;
+        let visible = cursor != r[SPRITE_CURSOR];
         if visible {
-            r[WORK61] = self.reg.x;
+            r[SPRITE_CURSOR] = cursor;
             let bank = CHR_BANKS + 2 + (r[SPRITE_TILE_BUFFER] >> 6) as usize;
             if r[SPRITE_BANK] != 0 && r[SPRITE_BANK] != r[bank] {
                 r[bank] = r[SPRITE_BANK];
@@ -329,59 +282,34 @@ impl Machine {
             r[VELOCITY_X + slot] = 0;
             r[VELOCITY_Y + slot] = 0;
         }
-        self.reg.x = slot as u8;
-        self.reg.y = r[WORK61];
         Ok(())
     }
-}
 
-impl Machine {
-    fn special_sprite(&mut self, slot: usize, kind: u8, back: u16) -> Result<(), String> {
-        let h = &mut self.hw;
-        let index = (kind & 127) * 2;
-        let handler = h.data.entry(tables::SPECIAL_DRAWS, u16::from(kind & 127));
-        h.put_ptr(HANDLER_PTR, handler);
-        let (world_x, world_y) = h.object_position(slot);
-        let x = world_x.wrapping_sub(h.ptr(CAMERA_XLO));
-        let camera = h.ram[CAMERA_YLO] as u16;
-        let y = if h.ram[VERTICAL_WRAP] == 0 {
-            world_y.wrapping_sub(camera)
-        } else {
-            ((world_y & 255) + 240 - camera) % 240
-        };
+    fn special_sprite(&mut self, slot: usize, kind: u8, (x, y): (u16, u16)) -> Result<(), String> {
+        let h = &mut *self;
         h.put_ptr(SCREEN_X, x);
         h.put_ptr(SPRITE_ORIGIN, x);
         h.put_ptr(SCREEN_Y, y);
-        self.reg.y = index;
-        self.reg.a = self.reg.nz((y >> 8) as u8);
-        self.reg.carry = if h.ram[VERTICAL_WRAP] == 0 {
-            world_y >= camera
-        } else {
-            false
-        };
-        if handler == at::SPECIAL_DRAW_HANDLERS_00 {
+        if kind == 0x80 {
             // A single tile that waits out its delay before it appears.
             let r = &mut h.ram;
             if r[OBJ_DELAY + slot] == 0 {
                 r[VISIBLE + slot] = 128;
                 if x < 256 && y < 256 {
-                    let cursor = r[WORK61];
+                    let cursor = r[SPRITE_CURSOR];
                     let sprite = [y as u8, 0x15, r[OBJ_RENDER_FLAGS + slot] | 1, x as u8];
                     let start = 512 + usize::from(cursor);
                     for (i, byte) in sprite.into_iter().enumerate() {
                         r[start + i] = byte;
                     }
-                    r[WORK61] = cursor.wrapping_add(4);
+                    r[SPRITE_CURSOR] = cursor.wrapping_add(4);
                 }
             }
-            self.reg.y = r[WORK61];
             return Ok(());
         }
-        if !matches!(
-            handler,
-            at::SPECIAL_DRAW_HANDLERS_03 | at::SPECIAL_DRAW_HANDLERS_09
-        ) {
-            return self.call(handler, back);
+        if !matches!(kind, 0x83 | 0x89 | 0x8a) {
+            self.draw_special(slot, kind);
+            return Ok(());
         }
         let sequence = h
             .data
@@ -390,15 +318,12 @@ impl Machine {
         let frame = h.read(sequence + u16::from(h.ram[OBJ_PHASE + slot]));
         if frame >= 128 {
             // The final event either restores a saved object or launches it.
-            self.reg.a = self.reg.nz(frame);
-            return self.call(
-                if handler == at::SPECIAL_DRAW_HANDLERS_03 {
-                    at::COMMON_EEAE
-                } else {
-                    at::COMMON_EF6C
-                },
-                back,
-            );
+            if kind != 0x89 {
+                self.end_effect(slot);
+            } else {
+                self.end_hatching(slot);
+            }
+            return Ok(());
         }
         let frames = &h.data.effect_frames;
         let picture = frames.get(usize::from(frame)).ok_or("Unknown effect")?;
@@ -411,10 +336,7 @@ impl Machine {
         h.ram[SPRITE_WIDTH] = width;
         h.ram[SPRITE_HEIGHT] = height;
         h.ram[TILE_INDEX] = 0;
-        self.emit_cells(true);
-        self.hw.ram[WORK61] = self.reg.x;
-        self.reg.y = self.reg.x;
-        self.reg.x = slot as u8;
+        self.ram[SPRITE_CURSOR] = self.emit_cells(true);
         Ok(())
     }
 }

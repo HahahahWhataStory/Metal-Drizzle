@@ -86,7 +86,7 @@ mod tests {
     use crate::machine::Machine;
 
     /// Long runs with every cheat on reach power-up combinations that the
-    /// cartridge never allows, so this also looks for missing routines.
+    /// cartridge never allows, so this also looks for missing behavior.
     fn marathon(seed: u32) {
         let rom = std::fs::read("../Metal Storm (USA).nes").unwrap();
         let mut game = Machine::load(&rom).unwrap();

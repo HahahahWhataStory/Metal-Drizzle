@@ -1,7 +1,7 @@
 //! Slot 1 carries the shield. Slots 2 and 3 hold the two live shots.
 use crate::ram::button::*;
 use crate::ram::*;
-use crate::{machine::Hardware, routines::tables};
+use crate::{machine::Hardware, tables};
 
 fn offset_y(y: u16, delta: i16, wrap: bool) -> u16 {
     if wrap {

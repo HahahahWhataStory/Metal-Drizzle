@@ -1,10 +1,10 @@
 //! The game's data. `Content` is what the asset files hold. `Data` is the form
 //! the game reads while it runs.
 //!
-//! Much of the translated code walks sprites, scripts and paths through
+//! Much of the game logic walks sprites, scripts and paths through
 //! pointers in RAM. `Data` therefore places those structures in an arena of
 //! its own and fills in every reference once it knows where things landed.
-use crate::routines::tables::{self, Table};
+use crate::tables::{self, Table};
 
 pub const STAGES: usize = 33;
 pub const OBJECTS: usize = 113;
@@ -342,9 +342,6 @@ impl Data {
         let mut set = |table: Table, words: Vec<u16>| {
             all[table.0] = words.iter().flat_map(|w| w.to_le_bytes()).collect();
         };
-        for (table, routines) in tables::ROUTINES {
-            set(table, routines.to_vec());
-        }
 
         let sprites: Vec<u16> = content
             .sprites

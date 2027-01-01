@@ -23,25 +23,46 @@ pub fn glyph(c: u8) -> Option<usize> {
     GLYPHS.iter().position(|&g| g == c)
 }
 
-/// A sprite of the complete list.
+/// An 8 by 16 pixel part of a metasprite.
 #[derive(Clone, Copy)]
-pub struct PlacedSprite {
-    /// Distance from the left edge of the original picture.
-    pub x: i32,
-    pub y: u8,
-    pub attr: u8,
+pub struct Cell {
     /// Upper and lower tile, counted through all banks.
     pub tiles: [u32; 2],
+    pub attr: u8,
     /// The object's own colors, if the loaded palettes might belong to others.
     pub colors: Option<[u8; 3]>,
+}
+/// The complete picture of one object. It may reach over any edge of the screen.
+#[derive(Clone)]
+pub struct Metasprite {
+    /// Distance from the upper left corner of the original picture.
+    pub x: i32,
+    pub y: i32,
+    /// Width in cells.
+    pub columns: usize,
+    /// Row by row. Some places are empty.
+    pub cells: Vec<Option<Cell>>,
+}
+impl Metasprite {
+    pub fn rows(&self) -> usize {
+        self.cells.len() / self.columns
+    }
+    /// The cells that are not empty, with their places.
+    pub fn parts(&self) -> impl Iterator<Item = (i32, i32, &Cell)> {
+        self.cells.iter().enumerate().filter_map(|(i, cell)| {
+            let (column, row) = (i % self.columns, i / self.columns);
+            let cell = cell.as_ref()?;
+            Some((self.x + 8 * column as i32, self.y + 16 * row as i32, cell))
+        })
+    }
 }
 /// Everything that the original wanted to draw. Its own list has room for 64
 /// sprites and changes their order in every frame, which made them flicker.
 #[derive(Clone)]
 pub struct SpriteList {
-    pub sprites: Vec<PlacedSprite>,
+    pub sprites: Vec<Metasprite>,
     /// The score and the timer, behind the others.
-    pub hud: Vec<PlacedSprite>,
+    pub hud: Vec<Metasprite>,
     /// The original list that this one replaces.
     pub list: [u8; 256],
 }

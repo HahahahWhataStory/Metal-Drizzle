@@ -3,10 +3,7 @@
 use super::combat::Hit;
 use super::objects::Bounds;
 use crate::ram::*;
-use crate::{
-    machine::{Hardware, Machine},
-    routines::tables,
-};
+use crate::{machine::Hardware, tables};
 
 fn first_shape(weapon: u8, effect: u8, flipped: bool, pose: u8, alternate: bool) -> u8 {
     // Each group in the four parallel edge tables holds one entry per slot.
@@ -96,18 +93,17 @@ impl Hardware {
     }
 }
 
-impl Machine {
-    pub(super) fn check_contacts(&mut self, enemy: usize) -> Result<(), String> {
-        if enemy < 4 || self.hw.ram[OBJ_TYPE + enemy] >= 128 {
-            return Ok(());
+impl Hardware {
+    pub(super) fn check_contacts(&mut self, enemy: usize) {
+        if enemy < 4 || self.ram[OBJ_TYPE + enemy] >= 128 {
+            return;
         }
-        self.hw.ram[OBJECT_SLOT] = enemy as u8;
-        self.hw.ram[WORK61] = self.reg.y;
-        self.scan_contacts()
+        self.ram[OBJECT_SLOT] = enemy as u8;
+        self.scan_contacts();
     }
 
-    pub(super) fn scan_contacts(&mut self) -> Result<(), String> {
-        let h = &mut self.hw;
+    pub(super) fn scan_contacts(&mut self) {
+        let h = &mut *self;
         let enemy_slot = h.ram[OBJECT_SLOT] as usize;
         let mut pickup = false;
         {
@@ -129,8 +125,7 @@ impl Machine {
         };
         while h.ram[WORK5F] < 4 {
             let slot = h.ram[WORK5F] as usize;
-            self.reg.a = h.ram[OBJ_ACTIVE + slot];
-            if self.reg.a >= 128 {
+            if h.ram[OBJ_ACTIVE + slot] >= 128 {
                 let (target, crosses) = h.contact_target(slot);
                 if enemy.touches(&target, h.ram[VERTICAL_WRAP] != 0, crosses) {
                     match h.resolve_hit(enemy_slot, slot) {
@@ -147,11 +142,8 @@ impl Machine {
             h.ram[WORK5F] = h.ram[WORK5F].wrapping_sub(1);
         }
         if pickup {
-            self.collect_pickup(enemy_slot)?;
+            self.collect_pickup(enemy_slot);
         }
-        self.reg.y = self.hw.ram[WORK61];
-        self.reg.x = self.reg.nz(self.hw.ram[OBJECT_SLOT]);
-        Ok(())
     }
 }
 

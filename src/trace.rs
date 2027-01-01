@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 /// Older traces have digests that only their own builds can match.
 const OLD_MAGIC: &[u8; 4] = b"MDT1";
-const MAGIC: &[u8; 4] = b"MDT2";
+const MAGIC: &[u8; 4] = b"MDT3";
 const NO_STAGE: u8 = 255;
 const RECORD: usize = 7;
 /// The part of the stack that is in use.
@@ -17,7 +17,8 @@ const STACK_TOP: usize = STACK + 0xc0;
 const WIDE: u8 = 128;
 
 /// Whether a byte of RAM means the same in every build. Skips references to
-/// data and routines, and three values the original derives from them.
+/// data, the state of the original program, three values the original derives from them, and working
+/// values that end with the calculation.
 pub fn is_state(ram: &[u8; RAM_SIZE], a: usize) -> bool {
     let pointers = [
         SPRITE_TABLE_PTR,
@@ -25,20 +26,15 @@ pub fn is_state(ram: &[u8; RAM_SIZE], a: usize) -> bool {
         SEQUENCE_PTR,
         TILE_LIST_PTR,
         ATTRIBUTE_PTR,
-        SCROLL_HANDLER_PTR,
-        HANDLER_PTR,
+        BACKDROP,
         MODE_GROUP,
-        SUBMODE_TABLE_PTR,
         SCRIPT_PTR,
-        VRAM_HANDLER_PTR,
         PLAYER_DRIFT,
-        MAPPER_REG,
         STAGE_PATH_PTR,
         SOUND_PTR,
         SOUND_CURSOR,
-        BANK_CALL_PTR,
     ];
-    let reference = pointers.iter().any(|&p| a == p || a == p + 1)
+    let reference = pointers.iter().chain(&ORIGINAL_ONLY).any(|&p| a == p || a == p + 1)
         || (STACK_TOP..OAM_Y).contains(&a)
         // Two bytes in the record of each sound channel.
         || (PHRASE_RETURN_PTR..NOTE_LENGTH).contains(&a) && a & 3 < 2
@@ -50,7 +46,7 @@ pub fn is_state(ram: &[u8; RAM_SIZE], a: usize) -> bool {
     // Objects made beyond the end of a stage take their height from old return
     // addresses. They are removed at once and never drawn.
     let height = (OBJ_YLO..OBJ_YHI).contains(&a) && ram[a - OBJ_YLO + OBJ_ACTIVE] == 0;
-    !(reference || camera || height)
+    !(reference || camera || height || SCRATCH.iter().any(|part| part.contains(&a)))
 }
 fn digest(ram: &[u8; RAM_SIZE]) -> [u8; 4] {
     let state = (0..ram.len()).filter(|&a| is_state(ram, a));

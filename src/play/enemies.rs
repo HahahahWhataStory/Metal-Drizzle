@@ -1,12 +1,8 @@
-//! Ground enemies in pair 2. Both turn by toggling the horizontal flip flag.
+//! Ground enemies. Both kinds turn by toggling the horizontal flip flag.
+use crate::machine::{Hardware, Machine};
 use crate::ram::*;
-use crate::{
-    machine::{Hardware, Machine},
-    routines::at,
-};
 
 const FACING_RIGHT: u8 = 0x40;
-const DEFEATED: u16 = at::ACTORS_8AFF;
 
 impl Hardware {
     /// Find the floor cell just beyond the leading edge. Inverted enemies walk
@@ -33,17 +29,15 @@ impl Hardware {
 
 impl Machine {
     /// Walk until a ledge or wall, then turn. Stop while airborne.
-    pub(super) fn patrol(&mut self) {
-        let slot = self.reg.x as usize;
+    pub(super) fn patrol(&mut self, slot: usize) {
         if self.hw.ram[JUMP_TIME + slot] != 0 {
             self.hw.ram[VELOCITY_X + slot] = 0;
             return;
         }
         let blocked = self.hw.ram[VELOCITY_X + slot] == 0 || {
             self.hw.aim_ledge_probe(slot);
-            self.collision_cell();
-            self.reg.y = 0;
-            self.hw.read(self.hw.ptr(COLLISION_CELL_PTR)) < 128
+            let (x, y) = (self.hw.ptr(PROBE_X), self.hw.ptr(PROBE_Y));
+            self.hw.cell_at(x, y) < 128
         };
         let r = &mut self.hw.ram;
         if blocked {
@@ -57,48 +51,39 @@ impl Machine {
     }
 
     /// A turret that tracks the player and fires every 75 active frames.
-    pub(super) fn turret(&mut self) -> Result<Option<u16>, String> {
-        let slot = self.reg.x as usize;
+    pub(super) fn update_gun(&mut self, slot: usize) {
         if self.hw.ram[OBJ_POSE + slot] >= 128 {
-            return Ok(Some(DEFEATED));
+            return self.destroy(slot);
         }
+        let mut turned = slot;
         if self.hw.ram[SPRITE_PASS] & 1 == 0 {
             let r = &mut self.hw.ram;
             r[OBJ_TIMER + slot] = r[OBJ_TIMER + slot].wrapping_sub(1);
             if r[OBJ_TIMER + slot] == 0 {
                 r[PARENT_SLOT] = slot as u8;
                 r[OBJ_TIMER + slot] = 75;
-                if r[VISIBLE + slot] >= 128 {
-                    self.free_slot();
-                    if self.reg.carry {
-                        self.turret_shot(slot, self.reg.x as usize)?;
-                    }
+                if r[VISIBLE + slot] >= 128
+                    && let Err(last) = self.fire_gun(slot)
+                {
+                    turned = last;
                 }
             }
         }
-        // A failed slot search leaves its result in X. The cartridge then turns
+        // Without a free slot the original goes on with the last one that it saw, and turns
         // that object instead of the turret, so full object lists look odd.
-        self.track_player(self.reg.x as usize);
-        Ok(None)
+        self.track_player(turned);
     }
-    fn turret_shot(&mut self, slot: usize, shot: usize) -> Result<(), String> {
-        self.hw.ram[OBJECT_SLOT] = shot as u8;
-        self.hw.reset_object(shot);
-        let (x, y) = self.hw.object_position(slot);
-        self.hw.set_object_x(shot, x);
-        let r = &mut self.hw.ram;
-        r[OBJ_YLO + shot] = y as u8;
-        r[OBJ_TYPE + shot] = 15;
-        let facing = r[OBJ_RENDER_FLAGS + slot] & FACING_RIGHT;
-        r[VELOCITY_X + shot] = if facing != 0 { 3 } else { 253 };
-        r[PRIORITY_SOUND] = 0x26;
-        self.reg.x = shot as u8;
-        self.call(at::ACTORS_848F, at::ACTORS_863C)?;
-        let r = &mut self.hw.ram;
-        let shot = r[OBJECT_SLOT] as usize;
-        r[OBJECT_SLOT] = slot as u8;
-        r[OBJ_RENDER_FLAGS + shot] = r[OBJ_RENDER_FLAGS + slot] & FACING_RIGHT;
-        self.reg.x = slot as u8;
+    fn fire_gun(&mut self, slot: usize) -> Result<(), usize> {
+        let facing = self.hw.ram[OBJ_RENDER_FLAGS + slot] & FACING_RIGHT;
+        let shot = self.release(slot, |h, shot| {
+            let (x, y) = h.object_position(slot);
+            h.set_object_x(shot, x);
+            h.ram[OBJ_YLO + shot] = y as u8;
+            h.ram[OBJ_TYPE + shot] = 15;
+            h.ram[VELOCITY_X + shot] = if facing != 0 { 3 } else { 253 };
+            h.ram[PRIORITY_SOUND] = 0x26;
+        })?;
+        self.hw.ram[OBJ_RENDER_FLAGS + shot] = facing;
         Ok(())
     }
     fn track_player(&mut self, slot: usize) {

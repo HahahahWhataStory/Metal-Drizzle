@@ -1,10 +1,7 @@
 //! Jump and gravity reversal, plus the shared level collision grid.
 use crate::ram::button::*;
 use crate::ram::*;
-use crate::{
-    machine::{Hardware, Machine},
-    routines::tables,
-};
+use crate::{machine::Hardware, tables};
 
 const JUMP: u8 = button::A;
 const COLUMNS: u16 = 20;
@@ -80,48 +77,22 @@ impl Hardware {
     }
 }
 
-impl Machine {
-    pub(super) fn collision_cell(&mut self) {
-        let x = self.hw.ptr(PROBE_X);
-        let y = self.hw.ram[PROBE_Y];
-        let address = collision_address(x, y, self.hw.ram[STAGE_END + 1]);
-        self.hw.put_ptr(COLLISION_CELL_PTR, address);
-        // Translated callers still consume the row index and high byte.
-        if address == OUTSIDE {
-            self.reg.carry = true;
-            self.reg.a = self.reg.nz(0x11);
-        } else {
-            self.reg.y = (y >> 4) * 2;
-            self.reg.carry = false;
-            self.reg.a = self.reg.nz((address >> 8) as u8);
-        }
-    }
+impl Hardware {
     pub(super) fn apply_gravity(&mut self) {
-        reverse_gravity(&mut self.hw.ram);
-        let age = self.hw.ram[JUMP_TIME];
-        let gravity = self.hw.ram[GRAVITY];
-        let table = if gravity < 128 {
+        reverse_gravity(&mut self.ram);
+        let table = if self.ram[GRAVITY] < 128 {
             tables::JUMP_HEIGHTS
         } else {
             tables::JUMP_HEIGHTS_FLIPPED
         };
-        let delta = self.hw.table(table, age.into());
-        let (velocity, carry) = self.hw.ram[VELOCITY_Y].overflowing_add(delta);
-        self.hw.ram[VELOCITY_Y] = velocity;
-        self.reg.x = age;
-        self.reg.y = gravity;
-        self.reg.a = self.reg.nz(velocity);
-        self.reg.carry = carry;
+        let delta = self.table(table, self.ram[JUMP_TIME].into());
+        self.ram[VELOCITY_Y] = self.ram[VELOCITY_Y].wrapping_add(delta);
     }
     pub(super) fn advance_jump(&mut self) {
-        let r = &mut self.hw.ram;
+        let r = &mut self.ram;
         let pressed = r[PAD1] & JUMP != 0;
         r[JUMP_TIME] = next_jump_time(r[JUMP_TIME], pressed, r[BUTTON_LATCH] & JUMP != 0);
         r[BUTTON_LATCH] = (r[BUTTON_LATCH] & !JUMP) | (r[PAD1] & JUMP);
-        self.reg.x = r[JUMP_TIME];
-        self.reg.a = r[PAD1] >> 1;
-        self.reg.nz(r[BUTTON_LATCH]);
-        self.reg.carry = false;
     }
 }
 

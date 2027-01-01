@@ -1,8 +1,8 @@
 use crate::{
     data::{ARENA, Content, Data},
-    play::{Locals, cheats::Cheats},
+    play::{cheats::Cheats, stage_start::Pause},
     ram::RAM_SIZE,
-    routines::tables::Table,
+    tables::Table,
     video::{Column, Video},
 };
 use rp2a03::{OutputFilter, Region, Rp2a03};
@@ -13,8 +13,6 @@ pub struct Hardware {
     pub data: Data,
     pub video: Video,
     pub cheats: Cheats,
-    select: u8,
-    pub(crate) pad: u8,
     /// Whether enemies act on the edges of the widescreen view.
     pub wide: bool,
     /// The last stage column whose enemies were loaded.
@@ -67,25 +65,12 @@ impl Hardware {
             _ => {}
         }
     }
-    /// Choose which window of tiles the next `set_bank` changes.
-    pub fn select_bank(&mut self, v: u8) {
-        self.select = v;
-        self.video.invert = v & 128 != 0;
-    }
-    pub fn set_bank(&mut self, bank: u8) {
-        // Windows 6 and 7 held program banks, which the port does not have.
-        if let Some(window) = self.video.banks.get_mut(usize::from(self.select & 7)) {
-            *window = bank;
-        }
-    }
-    pub fn set_mirroring(&mut self, v: u8) {
-        self.video.horizontal = v & 1 != 0;
-    }
 }
 pub struct Machine {
-    pub(crate) reg: Locals,
-    pub(crate) outer_call: u16,
-    pub(crate) pending: Option<u16>,
+    /// What goes on after the next picture, which the game waits for.
+    pub(crate) pending: Option<Pause>,
+    /// What went wrong in code that cannot stop on its own.
+    pub(crate) failure: Option<String>,
     pub(crate) next_stage: Option<u8>,
     pub(crate) restart: bool,
     pub hw: Hardware,
@@ -98,19 +83,16 @@ impl Machine {
             data: Data::new(content)?,
             video: Video::new(&content.chr),
             cheats: Cheats::default(),
-            select: 0,
-            pad: 0,
             wide: false,
             enemies_to: 0,
             terrain: [None; 20],
         };
         let mut game = Self {
             hw,
-            reg: Locals::default(),
             pending: None,
+            failure: None,
             next_stage: None,
             restart: false,
-            outer_call: 0,
         };
         game.start()?;
         Ok(game)

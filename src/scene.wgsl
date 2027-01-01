@@ -11,14 +11,17 @@ struct View {
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var<storage, read> patterns: array<u32>;
 @group(0) @binding(2) var<storage, read> tiles: array<u32>;
+// A tile with its flags, and its three colors.
+@group(0) @binding(3) var<storage, read> cells: array<vec4u>;
 
 const COLUMNS = 64u;
 const BLANK = 0x80000000u;
-const FLIP_X = 1u;
-const FLIP_Y = 2u;
-const BEHIND = 4u;
-const SOLID = 8u;
-const SPRITE = 16u;
+const FLIP_X = 0x10000000u;
+const FLIP_Y = 0x20000000u;
+const BEHIND = 0x40000000u;
+const TILE = 0xffffffu;
+const SOLID = 1u;
+const SPRITE = 2u;
 
 fn pattern_byte(at: u32) -> u32 {
     return (patterns[at / 4u] >> (at % 4u * 8u)) & 255u;
@@ -63,51 +66,56 @@ struct Quad {
     @builtin(position) position: vec4f,
     @location(0) @interpolate(flat) at: vec2i,
     @location(1) @interpolate(flat) size: vec2u,
-    @location(2) @interpolate(flat) tile: vec2u,
-    @location(3) @interpolate(flat) colors: vec3u,
+    @location(2) @interpolate(flat) grid: vec2u,
+    @location(3) @interpolate(flat) cells: vec2u,
 }
 @vertex
 fn place_quad(
     @builtin(vertex_index) i: u32,
     @location(0) at: vec2i,
     @location(1) size: vec2u,
-    @location(2) tile: vec2u,
-    @location(3) colors: vec3u,
+    @location(2) grid: vec2u,
+    @location(3) cells: vec2u,
 ) -> Quad {
     let corner = vec2f(at) + vec2f(size) * vec2f(f32(i & 1u), f32(i >> 1u));
     let clip = corner / vec2f(view.size) * 2.0 - 1.0;
-    return Quad(vec4f(clip.x, -clip.y, 0.0, 1.0), at, size, tile, colors);
+    return Quad(vec4f(clip.x, -clip.y, 0.0, 1.0), at, size, grid, cells);
 }
 // Quads come front first, and the depth test keeps the first pixel. As on the
 // original, a sprite behind the background still hides the sprites after it.
 @fragment
 fn draw_quad(quad: Quad) -> @location(0) vec4f {
     let at = vec2i(quad.position.xy);
-    let flags = quad.tile.y;
+    let flags = quad.cells.y;
     if (flags & SOLID) != 0u {
-        return rgb(quad.colors.x);
+        return rgb(quad.cells.x);
     }
     if (flags & SPRITE) != 0u && (at.x < view.sprites.x || at.x >= view.sprites.y) {
         discard;
     }
-    var cell = vec2u(at - quad.at) * 8u / quad.size;
-    if (flags & FLIP_X) != 0u {
-        cell.x = 7u - cell.x;
+    let place = vec2u(at - quad.at) * 8u * quad.grid / quad.size;
+    let cell = cells[quad.cells.x + place.y / 8u * quad.grid.x + place.x / 8u];
+    if (cell.x & BLANK) != 0u {
+        discard;
     }
-    if (flags & FLIP_Y) != 0u {
-        cell.y = 7u - cell.y;
+    var inside = place % 8u;
+    if (cell.x & FLIP_X) != 0u {
+        inside.x = 7u - inside.x;
     }
-    let value = pixel(quad.tile.x, cell);
+    if (cell.x & FLIP_Y) != 0u {
+        inside.y = 7u - inside.y;
+    }
+    let value = pixel(cell.x & TILE, inside);
     if value == 0u {
         discard;
     }
-    if (flags & BEHIND) != 0u {
+    if (cell.x & BEHIND) != 0u {
         let behind = background(at);
         if behind != 0u {
             return background_color(behind);
         }
     }
-    return rgb(quad.colors[value - 1u]);
+    return rgb(cell[value]);
 }
 
 @group(0) @binding(0) var picture: texture_2d<f32>;

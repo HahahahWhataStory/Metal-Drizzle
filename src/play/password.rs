@@ -1,8 +1,8 @@
-//! Pair 5 password grid. Button repeats share a single countdown, so
+//! The password grid. Button repeats share a single countdown, so
 //! simultaneous presses have to be checked in controller priority order.
 use crate::ram::button::*;
 use crate::ram::*;
-use crate::{machine::Hardware, routines::tables};
+use crate::{machine::Hardware, tables};
 
 fn repeated(r: &mut [u8], button: u8) -> bool {
     r[PASSWORD_BUTTONS + 1] = button;

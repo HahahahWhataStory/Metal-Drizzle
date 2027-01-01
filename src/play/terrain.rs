@@ -3,7 +3,7 @@
 use super::movement::tile_boundary;
 use super::physics::collision_address;
 use crate::ram::*;
-use crate::{machine::Hardware, routines::tables};
+use crate::{machine::Hardware, tables};
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Axis {
@@ -259,28 +259,26 @@ impl Hardware {
     }
 }
 
-impl crate::machine::Machine {
+impl Hardware {
     pub(super) fn object_gravity(&mut self, slot: usize) {
-        let r = &self.hw.ram;
+        let r = &self.ram;
         if r[VISIBLE + slot] < 128 || r[COLLISION_FLAGS + slot] < 128 || r[FREEZE] >= 128 {
             return;
         }
         if r[JUMP_TIME + slot] == 0 {
-            self.update_bounds();
-            self.hw.support_tiles(slot);
-            self.reg.y = 0;
+            self.update_bounds(slot);
+            self.support_tiles(slot);
         }
-        let age = self.hw.ram[JUMP_TIME + slot];
+        let age = self.ram[JUMP_TIME + slot];
         if age != 0 {
             let next = if age == 50 { age } else { age.wrapping_add(1) };
-            self.hw.ram[JUMP_TIME + slot] = next;
-            let table = if self.hw.ram[OBJ_RENDER_FLAGS + slot] >= 128 {
+            self.ram[JUMP_TIME + slot] = next;
+            let table = if self.ram[OBJ_RENDER_FLAGS + slot] >= 128 {
                 tables::JUMP_HEIGHTS_FLIPPED
             } else {
                 tables::JUMP_HEIGHTS
             };
-            self.hw.ram[VELOCITY_Y + slot] = self.hw.table(table, next.into());
-            self.reg.y = next;
+            self.ram[VELOCITY_Y + slot] = self.table(table, next.into());
         }
     }
 }

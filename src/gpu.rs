@@ -1,6 +1,6 @@
 //! Draws scenes with Metal or Vulkan.
 use crate::{
-    scene::{COLUMNS, Quad, ROWS, Scene, View},
+    scene::{COLUMNS, Cell, Quad, ROWS, Scene, View},
     video::{H, W},
 };
 use std::sync::Arc;
@@ -31,8 +31,11 @@ pub struct Renderer {
     device: Device,
     queue: Queue,
     view: Buffer,
+    patterns: Buffer,
     tiles: Buffer,
+    cells: Buffer,
     quads: Buffer,
+    layout: BindGroupLayout,
     bindings: BindGroup,
     background: RenderPipeline,
     sprites: RenderPipeline,
@@ -62,7 +65,8 @@ impl Renderer {
         let patterns = buffer(chr.len(), BufferUsages::STORAGE);
         queue.write_buffer(&patterns, 0, chr);
         let tiles = buffer(COLUMNS * ROWS * 4, BufferUsages::STORAGE);
-        let quads = buffer(size_of::<Quad>() * 512, BufferUsages::VERTEX);
+        let cells = buffer(size_of::<Cell>() * 2048, BufferUsages::STORAGE);
+        let quads = buffer(size_of::<Quad>() * 128, BufferUsages::VERTEX);
 
         let entry = |binding, ty| BindGroupLayoutEntry {
             binding,
@@ -81,21 +85,14 @@ impl Renderer {
                 entry(0, BufferBindingType::Uniform),
                 entry(1, storage),
                 entry(2, storage),
+                entry(3, storage),
             ],
         });
-        let bindings = device.create_bind_group(&BindGroupDescriptor {
-            label: None,
-            layout: &layout,
-            entries: &[(0, &view), (1, &patterns), (2, &tiles)].map(|(binding, b)| {
-                BindGroupEntry {
-                    binding,
-                    resource: b.as_entire_binding(),
-                }
-            }),
-        });
+        let bindings = bind(&device, &layout, [&view, &patterns, &tiles, &cells]);
+        let scene_layout = layout;
         let layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
             label: None,
-            bind_group_layouts: &[Some(&layout)],
+            bind_group_layouts: &[Some(&scene_layout)],
             immediate_size: 0,
         });
         let pipeline = |names: [&str; 2],
@@ -149,7 +146,7 @@ impl Renderer {
                 array_stride: size_of::<Quad>() as u64,
                 step_mode: VertexStepMode::Instance,
                 attributes: &vertex_attr_array![
-                    0 => Sint32x2, 1 => Uint32x2, 2 => Uint32x2, 3 => Uint32x3
+                    0 => Sint32x2, 1 => Uint32x2, 2 => Uint32x2, 3 => Uint32x2
                 ],
             })],
             Some((CompareFunction::Less, true)),
@@ -165,8 +162,11 @@ impl Renderer {
             device,
             queue,
             view,
+            patterns,
             tiles,
+            cells,
             quads,
+            layout: scene_layout,
             bindings,
             background,
             sprites,
@@ -182,19 +182,21 @@ impl Renderer {
             self.picture = Picture::new(&self.device, &self.scale, &self.sampler, width);
         }
         let quads: &[u8] = bytemuck::cast_slice(&scene.quads);
-        if self.quads.size() < quads.len() as u64 {
-            self.quads = self.device.create_buffer(&BufferDescriptor {
-                label: None,
-                size: (quads.len() as u64).next_power_of_two(),
-                usage: self.quads.usage(),
-                mapped_at_creation: false,
-            });
+        let cells: &[u8] = bytemuck::cast_slice(&scene.cells);
+        if let Some(larger) = larger(&self.device, &self.quads, quads) {
+            self.quads = larger;
+        }
+        if let Some(larger) = larger(&self.device, &self.cells, cells) {
+            self.cells = larger;
+            let buffers = [&self.view, &self.patterns, &self.tiles, &self.cells];
+            self.bindings = bind(&self.device, &self.layout, buffers);
         }
         self.queue
             .write_buffer(&self.view, 0, bytemuck::bytes_of(&scene.view));
         self.queue
             .write_buffer(&self.tiles, 0, bytemuck::cast_slice(&scene.tiles));
         self.queue.write_buffer(&self.quads, 0, quads);
+        self.queue.write_buffer(&self.cells, 0, cells);
 
         let mut encoder = self.device.create_command_encoder(&Default::default());
         let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
@@ -237,6 +239,31 @@ impl Renderer {
         pass.set_bind_group(0, &self.picture.bindings, &[]);
         pass.draw(0..3, 0..1);
     }
+}
+
+/// The buffers of a scene, in the order of the shader.
+fn bind(device: &Device, layout: &BindGroupLayout, buffers: [&Buffer; 4]) -> BindGroup {
+    let mut binding = 0..;
+    device.create_bind_group(&BindGroupDescriptor {
+        label: None,
+        layout,
+        entries: &buffers.map(|buffer| BindGroupEntry {
+            binding: binding.next().unwrap(),
+            resource: buffer.as_entire_binding(),
+        }),
+    })
+}
+/// A replacement for a buffer that is too small for its contents.
+fn larger(device: &Device, buffer: &Buffer, contents: &[u8]) -> Option<Buffer> {
+    let size = contents.len() as u64;
+    (buffer.size() < size).then(|| {
+        device.create_buffer(&BufferDescriptor {
+            label: None,
+            size: size.next_power_of_two(),
+            usage: buffer.usage(),
+            mapped_at_creation: false,
+        })
+    })
 }
 
 fn attachment(view: &TextureView) -> RenderPassColorAttachment<'_> {
@@ -457,7 +484,7 @@ mod tests {
             return;
         };
         let mut expected = vec![0; W * H];
-        let mut wide_stages = 0;
+        let (mut wide_stages, mut larger_quads) = (0, 0);
         for stage in stages {
             let mut game = Machine::load(&rom).unwrap();
             game.hw.wide = true;
@@ -471,6 +498,15 @@ mod tests {
                 if f % 9 != 0 {
                     continue;
                 }
+                // A metasprite looks the same as its cells on their own.
+                let whole = Scene::game(&game.hw, MAX_WIDTH);
+                let parts = whole.split();
+                larger_quads += u32::from(whole.quads.len() < parts.quads.len());
+                assert!(
+                    gpu.read(&whole) == gpu.read(&parts),
+                    "stage {stage} frame {f}"
+                );
+
                 // The software renderer knows only the original sprite list.
                 game.hw.video.sprites.list.fill(1);
                 let video = &game.hw.video;
@@ -508,7 +544,7 @@ mod tests {
                 }
             }
         }
-        assert!(wide_stages > 0);
+        assert!(wide_stages > 0 && larger_quads > 0);
     }
     macro_rules! parts {
         ($($name:ident: $backend:expr, $stages:expr,)*) => {$(

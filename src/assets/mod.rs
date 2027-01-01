@@ -13,7 +13,7 @@ use crate::ram::*;
 use crate::{
     data::{Content, from_stages},
     machine::Machine,
-    routines::tables::{self, Table},
+    tables::{self, Table},
 };
 use json::Node;
 use pictures::{CHR, Look};

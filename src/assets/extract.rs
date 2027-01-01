@@ -3,7 +3,7 @@
 use super::source;
 use crate::{
     data::*,
-    routines::tables::{self, Table},
+    tables::{self, Table},
 };
 use std::collections::{BTreeMap, BTreeSet};
 

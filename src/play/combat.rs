@@ -2,10 +2,7 @@
 //! slots eligible to hit the same enemy during this frame.
 use super::cheats::Cheat;
 use crate::ram::*;
-use crate::{
-    machine::{Hardware, Machine},
-    routines::{at, tables},
-};
+use crate::{machine::Hardware, tables};
 
 const ARMORED: u8 = 1;
 const TOUCH: u8 = 2;
@@ -111,7 +108,7 @@ fn player_hit(r: &mut [u8], enemy: usize, properties: u8) -> Hit {
             r[HEALTH + enemy] = 255;
             flash(r, enemy);
         }
-        r.copy_within(MODE..HANDLER_PTR, SAVED_MODE);
+        r.copy_within(MODE..=SUBMODE, SAVED_MODE);
         r[SOUND_COMMAND] = 0;
         if properties & 64 != 0 {
             r[ATTACKER] = 3;
@@ -150,23 +147,18 @@ impl Hardware {
     }
 }
 
-impl Machine {
-    pub(super) fn collect_pickup(&mut self, slot: usize) -> Result<(), String> {
-        let r = &mut self.hw.ram;
+impl Hardware {
+    pub(super) fn collect_pickup(&mut self, slot: usize) {
+        let r = &mut self.ram;
         r[OBJ_ACTIVE + slot] = 0;
         r[OBJ_XHI + slot] = 128;
         r[DIGIT_SCRATCH..VERTICAL_WRAP].fill(0);
         r[DIGIT_SCRATCH + 3] = 1;
         self.add_score(SCORE_DIGITS);
         self.add_score(SECOND_SCORE);
-        let r = &self.hw.ram;
+        let r = &self.ram;
         let item = (r[OBJ_POSE + slot] & 1) * 8 + r[OBJ_FRAME + slot];
-        let handler = self.hw.data.entry(tables::PICKUP_EFFECTS, item.into());
-        self.hw.put_ptr(HANDLER_PTR, handler);
-        self.reg.x = slot as u8;
-        self.reg.y = item * 2;
-        self.reg.a = self.reg.nz((handler >> 8) as u8);
-        self.call(handler, at::COMMON_E799)
+        self.use_pickup(item);
     }
 }
 
@@ -210,7 +202,7 @@ mod tests {
     #[ignore = "requires local US cartridge"]
     fn invincibility_keeps_items_and_attacks() {
         let rom = std::fs::read("../Metal Storm (USA).nes").unwrap();
-        let mut h = Machine::load(&rom).unwrap().hw;
+        let mut h = crate::machine::Machine::load(&rom).unwrap().hw;
         h.ram[MODE] = mode::PLAY;
         h.ram[COLLISION_FLAGS + 4] = TOUCH;
         h.ram[HEALTH + 4] = 9;

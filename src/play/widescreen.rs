@@ -4,16 +4,16 @@
 //!
 //! The cartridge keeps tiles and collision only for the area around its own
 //! screen, and its sprite list holds one screen. Objects farther away get the
-//! terrain around them for as long as their own code runs, and the sprites come
-//! from the game's own routines with the camera moved one screen to each side.
+//! terrain around them for as long as their own code runs.
 //!
-//! The same routines fill the complete sprite list, which is shown at any width.
-//! The game keeps its own list, because its rules depend on it.
+//! The picture shows each object as one metasprite, at any width. It is always
+//! complete, and only the edge of the view cuts it. The game keeps its own list
+//! of sprites, because its rules depend on it.
 use crate::ram::*;
 use crate::{
     machine::{Hardware, Machine},
-    routines::{at, tables},
-    video::{PlacedSprite, Video, W},
+    tables,
+    video::{Cell, Metasprite, Video, W},
 };
 
 /// Widest view. Enemies act on its edges even if the window shows less, so the
@@ -33,17 +33,17 @@ type Grid = [u8; GRID_COLUMNS * 15];
 /// A window for sprite tiles, and the tile bank in it.
 type Bank = (usize, u8);
 
-struct DrawnSprite {
-    slot: usize,
-    sprite: PlacedSprite,
-    tile: u8,
+struct DrawnObject {
+    /// The cells still lack their tiles, because these depend on the banks.
+    picture: Metasprite,
+    tiles: Vec<u8>,
     /// The tile bank that its object asks for.
     own: Option<Bank>,
 }
 /// What the objects put on the screen and beside it.
 #[derive(Default)]
 struct Drawn {
-    sprites: Vec<DrawnSprite>,
+    objects: Vec<DrawnObject>,
     /// The bank wanted in each of the four windows for sprites.
     banks: [Option<u8>; 4],
     /// Which objects are in view.
@@ -157,12 +157,12 @@ impl Hardware {
 
 impl Machine {
     /// Load the enemies and items of each column just before it comes into view.
-    pub(super) fn load_enemies(&mut self) -> Result<(), String> {
+    pub(super) fn load_enemies(&mut self) {
         let hw = &mut self.hw;
         if !hw.wide_stage() {
             let last = (hw.ptr(CAMERA_XLO).wrapping_add(8) >> 4) + AHEAD;
             hw.enemies_to = hw.enemies_to.min(last.min(255) as u8);
-            return Ok(());
+            return;
         }
         let columns = hw.data.stage(hw.ram[LEVEL]).width * 2;
         let last = usize::from(hw.view_edges().1) / 16 + 1;
@@ -171,19 +171,17 @@ impl Machine {
         hw.enemies_to = hw.enemies_to.min(last);
         while self.hw.enemies_to < last {
             self.hw.enemies_to += 1;
-            self.load_column_enemies(self.hw.enemies_to)?;
+            self.load_column_enemies(self.hw.enemies_to);
         }
-        Ok(())
     }
-    fn load_column_enemies(&mut self, column: u8) -> Result<(), String> {
-        let reg = self.reg;
+    fn load_column_enemies(&mut self, column: u8) {
         let work: [u8; OBJECT_SLOT] = self.hw.ram[PPU_CTRL_SHADOW..VRAM_QUEUE].try_into().unwrap();
         let (number, flag) = (self.hw.ram[STREAM_COLUMN], self.hw.ram[SKIP_ENEMIES]);
         let terrain = self.hw.load_terrain(u16::from(column) * 16);
         self.hw.ram[STREAM_COLUMN] = column;
         self.hw.ram[SKIP_ENEMIES] = 0;
         let colors: [u8; 16] = self.hw.ram[..16].try_into().unwrap();
-        let result = self.call(at::COMMON_CE45, at::COMMON_CC57);
+        self.load_column_objects();
         if self.hw.ram[..16] != colors {
             // Send the new palettes as soon as the upload queue is free.
             self.hw.ram[PALETTE_UPLOAD] = 128;
@@ -191,23 +189,20 @@ impl Machine {
         self.hw.restore_terrain(terrain);
         (self.hw.ram[STREAM_COLUMN], self.hw.ram[SKIP_ENEMIES]) = (number, flag);
         self.hw.ram[PPU_CTRL_SHADOW..VRAM_QUEUE].copy_from_slice(&work);
-        self.reg = reg;
-        result
     }
     /// Some events send enemies in from the right edge of the screen.
-    pub(super) fn stage_event(&mut self, event: u16) -> Result<(), String> {
-        let from_edge = matches!(event, at::STAGE_EVENT_0A | at::STAGE_EVENT_22);
+    pub(super) fn stage_event(&mut self, event: u8) {
+        let from_edge = matches!(event, 0x0a..=0x0d | 0x22);
         if !from_edge || !self.hw.wide_stage() {
-            return self.call(event, at::ACTORS_8266);
+            return self.run_stage_event(event);
         }
         let camera = self.hw.ptr(CAMERA_XLO);
         let edge = self.hw.view_edges().1;
         self.hw.put_ptr(CAMERA_XLO, edge - W as u16);
         let terrain = self.hw.load_terrain(edge);
-        let result = self.call(event, at::ACTORS_8266);
+        self.run_stage_event(event);
         self.hw.restore_terrain(terrain);
         self.hw.put_ptr(CAMERA_XLO, camera);
-        result
     }
 
     /// Build the original sprite list, and the complete one that is shown.
@@ -216,23 +211,19 @@ impl Machine {
         if wide && self.hw.enemies_to == AHEAD as u8 && self.hw.stage_fades_in() {
             // The first enemies fade in together with the stage.
             let shown: [u8; 16] = self.hw.ram[..16].try_into().unwrap();
-            self.load_enemies()?;
+            self.load_enemies();
             // The fade brings their colors in by itself.
             self.hw.ram[..16].copy_from_slice(&shown);
         }
-        let mut before = (self.hw.ram, self.reg);
+        let mut before = self.hw.ram;
         self.build_sprites()?;
-        let mut after = (self.hw.ram, self.reg);
-        before.0[SPRITE_PASS] = after.0[SPRITE_PASS];
+        let mut after = self.hw.ram;
+        before[SPRITE_PASS] = after[SPRITE_PASS];
 
         let mut view = Drawn::default();
-        // The original screen comes last, so its tile banks win.
-        let sides: &[i32] = if wide { &[-SCREEN, SCREEN, 0] } else { &[0] };
-        for &side in sides {
-            (self.hw.ram, self.reg) = before;
-            self.draw_side(side, &mut view);
-        }
-        let ram = &mut after.0;
+        self.hw.ram = before;
+        self.draw_objects(&mut view);
+        let ram = &mut after;
         if wide {
             // Objects load their tile banks when they are seen, here also beside
             // the original screen. Others, such as shots, rely on those banks.
@@ -252,122 +243,140 @@ impl Machine {
         if wide {
             for slot in (0..OBJECT_SLOTS).filter(|&slot| view.seen[slot]) {
                 // Off the original screen, enemies would wait and hold their fire.
-                if after.0[VISIBLE + slot] < 128 {
-                    after.0[VISIBLE + slot] = 128;
+                if after[VISIBLE + slot] < 128 {
+                    after[VISIBLE + slot] = 128;
                     for speed in [VELOCITY_X, VELOCITY_Y] {
-                        after.0[speed + slot] = before.0[speed + slot];
+                        after[speed + slot] = before[speed + slot];
                     }
                 }
             }
         }
-        // The same objects are always in front, starting with the player.
-        view.sprites.sort_by_key(|sprite| sprite.slot);
-        let sprites = view.sprites.into_iter().map(|drawn| {
+        let sprites = view.objects.into_iter().map(|object| {
             let mut banks = banks;
-            if let Some((window, bank)) = drawn.own {
+            if let Some((window, bank)) = object.own {
                 banks[2 + window] = bank;
             }
-            PlacedSprite {
-                tiles: Video::tall_sprite(&banks, invert, drawn.tile),
-                ..drawn.sprite
+            let mut picture = object.picture;
+            for (cell, tile) in picture.cells.iter_mut().zip(object.tiles) {
+                if let Some(cell) = cell {
+                    cell.tiles = Video::tall_sprite(&banks, invert, tile);
+                }
             }
+            picture
         });
         let list = &mut self.hw.video.next_sprites;
         list.sprites = sprites.collect();
-        list.list.copy_from_slice(&after.0[OAM_Y..COLLISION_GRID]);
+        list.list.copy_from_slice(&after[OAM_Y..COLLISION_GRID]);
 
-        (self.hw.ram, self.reg) = before;
+        self.hw.ram = before;
         self.hw.ram[OAM_Y..COLLISION_GRID].fill(HIDDEN);
         if self.hw.ram[HUD_HIDDEN] < 128 {
-            self.draw_hud(0, 0);
+            self.hw.draw_hud(0, 0);
         }
         let digits = self.hw.ram[OAM_Y..COLLISION_GRID].as_chunks::<4>().0;
         let digits = digits.iter().filter(|digit| digit[0] < 239);
-        let digits = digits.map(|&[y, tile, attr, x]| PlacedSprite {
+        let digits = digits.map(|&[y, tile, attr, x]| Metasprite {
             x: x.into(),
-            y,
-            attr,
-            tiles: Video::tall_sprite(&banks, invert, tile),
-            colors: None,
+            y: y.into(),
+            columns: 1,
+            cells: vec![Some(Cell {
+                tiles: Video::tall_sprite(&banks, invert, tile),
+                attr,
+                colors: None,
+            })],
         });
         self.hw.video.next_sprites.hud = digits.collect();
-        (self.hw.ram, self.reg) = after;
+        self.hw.ram = after;
         Ok(())
     }
 
-    /// Draw every object on a copy of the screen that lies to one side. Notes
-    /// which objects are inside the view.
-    fn draw_side(&mut self, side: i32, view: &mut Drawn) {
+    /// Draw every object completely, the player in front. Each one gets an empty
+    /// sprite list and a place in the corner, where nothing cuts it.
+    fn draw_objects(&mut self, view: &mut Drawn) {
         let hw = &mut self.hw;
         let (left, right) = hw.view_edges();
+        let camera = i32::from(hw.ptr(CAMERA_XLO));
+        let (left, right) = (i32::from(left) - camera, i32::from(right) - camera);
         let definitions = hw.data.entry(tables::SPRITES_ROOT, 0);
         hw.put_ptr(SPRITE_TABLE_PTR, definitions);
-        let original = i32::from(hw.ptr(CAMERA_XLO));
-        let camera = (original + side) as u16;
-        hw.put_ptr(CAMERA_XLO, camera);
+        let loops = hw.ram[VERTICAL_WRAP] != 0;
         // Loading an enemy replaces a shared palette. In a wide picture that
         // could recolor others, so each keeps its own except during a fade.
         let steady = hw.steady_colors();
+        // Beside the original screen, or on it.
+        let mut banks = [[None; 4]; 2];
         for slot in 0..OBJECT_SLOTS {
-            let active = self.hw.ram[OBJ_ACTIVE + slot];
-            if active == 0 || slot == 0 && active & self.hw.ram[SLOT_ZERO_MASK] & 128 == 0 {
+            let hw = &mut self.hw;
+            let active = hw.ram[OBJ_ACTIVE + slot];
+            if active == 0 || slot == 0 && active & hw.ram[SLOT_ZERO_MASK] & 128 == 0 {
                 continue;
             }
-            // Some effects never check whether they are on the screen.
-            let kind = self.hw.ram[OBJ_TYPE + slot];
-            let unclipped = kind >= 128 && {
-                let entry = u16::from(kind & 127);
-                matches!(
-                    self.hw.data.entry(tables::SPECIAL_DRAWS, entry),
-                    at::SPECIAL_DRAW_HANDLERS_05
-                        | at::SPECIAL_DRAW_HANDLERS_06
-                        | at::SPECIAL_DRAW_HANDLERS_07
-                        | at::SPECIAL_DRAW_HANDLERS_08
-                )
-            };
-            let x = self.hw.object_position(slot).0.wrapping_sub(camera);
-            if unclipped && x >= 256 {
-                continue;
-            }
-            self.hw.ram[OAM_Y..COLLISION_GRID].fill(HIDDEN);
-            self.hw.ram[OAM_BOUNDARY] = 0;
-            self.reg.x = slot as u8;
-            self.reg.y = 4;
-            if self.draw_slot(slot, at::COMMON_EBEA).is_err() {
+            let kind = hw.ram[OBJ_TYPE + slot];
+            let (x, y) = hw.screen_place(slot);
+            let (x, y) = (i32::from(x as i16), i32::from(y as i16));
+            hw.ram[OAM_Y..COLLISION_GRID].fill(HIDDEN);
+            hw.ram[OAM_BOUNDARY] = 0;
+            hw.ram[SPRITE_CURSOR] = 4;
+            if hw.draw_slot_at(slot, (0, 0)).is_err() {
                 continue;
             }
             let ram = &self.hw.ram;
+            let parts = ram[OAM_Y..COLLISION_GRID].as_chunks::<4>().0;
+            let parts = || parts.iter().filter(|part| part[0] < HIDDEN);
+            let Some(columns) = parts().map(|part| usize::from(part[3]) / 8 + 1).max() else {
+                continue;
+            };
+            let rows = parts().map(|part| usize::from(part[0]) / 16 + 1).max();
+            let count = columns * rows.unwrap_or(0);
+            let (mut cells, mut tiles) = (vec![None; count], vec![0; count]);
+            for &[dy, tile, attr, dx] in parts() {
+                let place = usize::from(dy) / 16 * columns + usize::from(dx) / 8;
+                let colors = self.hw.data.own_colors(kind, attr & 3);
+                tiles[place] = tile;
+                cells[place] = Some(Cell {
+                    tiles: [0; 2],
+                    attr,
+                    colors: colors.filter(|_| steady),
+                });
+            }
+            let picture = Metasprite {
+                x,
+                y,
+                columns,
+                cells,
+            };
             let window = usize::from(ram[SPRITE_TILE_BUFFER] >> 6);
             let own = (kind < 128 && ram[SPRITE_BANK] != 0).then_some((window, ram[SPRITE_BANK]));
-            for s in ram[OAM_Y..COLLISION_GRID].as_chunks::<4>().0 {
-                let &[y, tile, attr, at] = s;
-                if y >= 239 || unclipped && u16::from(at) < x {
-                    continue;
-                }
-                let at = i32::from(at) + side;
-                let world = original + at;
-                if world + 8 > left.into() && world < right.into() {
+            for (x, y, _) in picture.parts() {
+                let y = if loops { y % 240 } else { y };
+                if x + 8 > left && x < right && (0..239).contains(&y) {
                     view.seen[slot] = true;
                     if let Some((window, bank)) = own {
-                        view.banks[window] = Some(bank);
+                        banks[usize::from((0..SCREEN).contains(&x))][window] = Some(bank);
                     }
                 }
-                let colors = self.hw.data.own_colors(kind, attr & 3);
-                let sprite = PlacedSprite {
-                    x: at,
-                    y,
-                    attr,
-                    tiles: [0; 2],
-                    colors: colors.filter(|_| steady),
-                };
-                view.sprites.push(DrawnSprite {
-                    slot,
-                    sprite,
-                    tile,
+            }
+            let below = y + 16 * picture.rows() as i32 - 240;
+            if loops && below > 0 {
+                // The other end of a looping stage shows the rest.
+                view.objects.push(DrawnObject {
+                    picture: Metasprite {
+                        y: y - 240,
+                        ..picture.clone()
+                    },
+                    tiles: tiles.clone(),
                     own,
                 });
             }
+            view.objects.push(DrawnObject {
+                picture,
+                tiles,
+                own,
+            });
         }
+        // Where two objects want different tiles, the original screen wins.
+        let [beside, on_screen] = banks;
+        view.banks = std::array::from_fn(|window| on_screen[window].or(beside[window]));
     }
 }
 
@@ -405,7 +414,9 @@ mod tests {
                 frames += 1;
                 let list = &video.sprites;
                 let original = video.oam.as_chunks::<4>().0.iter().filter(|s| s[0] < 239);
-                let original: Vec<_> = original.map(|s| (i32::from(s[3]), s[0], s[2])).collect();
+                let original: Vec<_> = original
+                    .map(|s| (i32::from(s[3]), i32::from(s[0]), s[2]))
+                    .collect();
                 if list.list != video.oam {
                     // The original list is shown, which may only happen while empty.
                     assert!(original.is_empty(), "stage {stage} frame {f}");
@@ -415,10 +426,15 @@ mod tests {
                     .sprites
                     .iter()
                     .chain(&list.hud)
-                    .map(|s| (s.x, s.y, s.attr))
+                    .flat_map(Metasprite::parts)
+                    .map(|(x, y, cell)| (x, y, cell.attr))
                     .collect();
 
-                more += u32::from(shown.len() > original.len());
+                // Parts outside the screen were never in the original list.
+                let on_screen =
+                    |s: &&(i32, i32, u8)| (0..SCREEN).contains(&s.0) && (0..239).contains(&s.1);
+                let count = shown.iter().filter(on_screen).count();
+                more += u32::from(count > original.len());
                 for sprite in &original {
                     assert!(shown.contains(sprite), "stage {stage} frame {f} {sprite:?}");
                 }

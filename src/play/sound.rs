@@ -1,14 +1,11 @@
 //! The stream decoders populate two sets of four channel records.
 //! Sound effects get first choice of hardware channels each frame.
 use crate::ram::*;
-use crate::{
-    machine::{Hardware, Machine},
-    routines::tables,
-};
+use crate::{machine::Hardware, tables};
 
-impl Machine {
+impl Hardware {
     pub(super) fn sound_frame(&mut self) -> Result<(), String> {
-        let h = &mut self.hw;
+        let h = self;
         for offset in CHANNELS {
             h.ram[MUSIC_ACTIVE + offset] = 0;
             h.ram[CHANNEL_ACTIVE + offset] &= 128;
@@ -75,7 +72,6 @@ impl Machine {
             }
         }
         h.ram[CURRENT_PULSE] = 255;
-        self.reg.x = 0;
         Ok(())
     }
 }

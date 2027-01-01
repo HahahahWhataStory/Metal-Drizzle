@@ -95,7 +95,6 @@ impl Machine {
                 level = level % STAGES + STAGES;
             }
             // The ending scenes run from a second set of modes.
-            self.select_group(0);
             self.hw.ram[MODE_GROUP] = 0;
             self.hw.begin_stage(level);
         }
@@ -178,8 +177,8 @@ mod tests {
         };
         // The mode table, play state, player, lives and boss work area.
         let fixed = [
-            MODE_GROUP..ACTIVE_GROUP,
-            MODE..HANDLER_PTR,
+            MODE_GROUP..MODE_GROUP + 1,
+            MODE..SUBMODE + 1,
             VERTICAL_WRAP..FIRST_DIGIT,
             STAGE_CLOCK..OBJ_XLO,
             OBJ_POSE..OBJ_POSE + 1,

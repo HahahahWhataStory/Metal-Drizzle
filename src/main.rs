@@ -9,7 +9,7 @@ mod play;
 mod ram;
 #[rustfmt::skip]
 #[allow(clippy::all, unused_variables)]
-mod routines;
+mod tables;
 mod machine;
 mod menu;
 #[cfg(test)]
@@ -74,7 +74,7 @@ fn run() -> Result<(), String> {
             "Frame {frames} mode {}:{} group {}",
             m.hw.ram[ram::MODE],
             m.hw.ram[ram::SUBMODE],
-            m.hw.ram[ram::ACTIVE_GROUP]
+            m.hw.ram[ram::MODE_GROUP]
         );
         let mut data = format!("P6\n{W} {H}\n255\n").into_bytes();
         for p in pixels {

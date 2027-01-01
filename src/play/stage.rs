@@ -3,7 +3,7 @@ use crate::ram::button::*;
 use crate::ram::*;
 use crate::{
     machine::{Hardware, Machine},
-    routines::{at, tables},
+    tables,
     video::Column,
 };
 
@@ -143,22 +143,14 @@ impl Hardware {
 }
 
 impl Machine {
-    pub(super) fn stream_column(&mut self) -> Result<(), String> {
+    pub(super) fn stream_column(&mut self) {
         self.hw.column_header();
-        self.stream_column_data()
-    }
-    pub(super) fn stream_column_data(&mut self) -> Result<(), String> {
-        let previous = self.hw.ram[ACTIVE_GROUP];
         self.hw.map_column();
         self.hw.queue_tiles();
-        self.reg.x = self.hw.ram[QUEUE_WRITE];
-        self.reg.y = 255;
         // The wide view loads enemies on its own, earlier than their columns.
         if self.hw.ram[SKIP_ENEMIES] < 128 && !self.hw.wide_stage() {
             self.hw.enemies_to = self.hw.ram[STREAM_COLUMN];
-            self.call(at::COMMON_CE45, at::COMMON_CC57)?;
+            self.load_column_objects();
         }
-        self.select_group(previous);
-        Ok(())
     }
 }

@@ -1,10 +1,7 @@
 //! Positions live in parallel low/high arrays shared with the object handlers.
 use super::terrain::Axis;
 use crate::ram::*;
-use crate::{
-    machine::{Hardware, Machine},
-    routines::tables,
-};
+use crate::{machine::Hardware, tables};
 
 impl Hardware {
     pub(super) fn object_position(&self, slot: usize) -> (u16, u16) {
@@ -88,92 +85,69 @@ impl Bounds {
     }
 }
 
-impl Machine {
-    pub(super) fn update_bounds(&mut self) {
-        let h = &mut self.hw;
-        let slot = self.reg.x as usize;
-        let wrapped = h.ram[VERTICAL_WRAP] != 0;
-        let shape = h.ram[BOX_DX..=BOX_HEIGHT].try_into().unwrap();
+impl Hardware {
+    pub(super) fn update_bounds(&mut self, slot: usize) {
         let bounds = Bounds::from_pose(
-            h.object_position(slot),
-            shape,
-            h.ram[OBJ_RENDER_FLAGS + slot] >= 128,
-            wrapped,
+            self.object_position(slot),
+            self.ram[BOX_DX..=BOX_HEIGHT].try_into().unwrap(),
+            self.ram[OBJ_RENDER_FLAGS + slot] >= 128,
+            self.ram[VERTICAL_WRAP] != 0,
         );
-        h.put_ptr(PLAYER_LEFT, bounds.left);
-        h.put_ptr(PLAYER_TOP, bounds.top);
-        h.put_ptr(PLAYER_RIGHT, bounds.right);
-        h.put_ptr(PLAYER_BOTTOM, bounds.bottom);
-        self.reg.y = h.ram[VERTICAL_WRAP];
-        self.reg.a = self.reg.nz(if wrapped {
-            bounds.bottom as u8
-        } else {
-            (bounds.bottom >> 8) as u8
-        });
-        self.reg.carry = if wrapped {
-            bounds.top + u16::from(shape[3]) >= 240
-        } else {
-            bounds.bottom < bounds.top
-        };
+        self.put_ptr(PLAYER_LEFT, bounds.left);
+        self.put_ptr(PLAYER_TOP, bounds.top);
+        self.put_ptr(PLAYER_RIGHT, bounds.right);
+        self.put_ptr(PLAYER_BOTTOM, bounds.bottom);
     }
-    pub(super) fn load_bounds(&mut self) {
-        let slot = self.reg.x as usize;
-        let h = &mut self.hw;
-        let kind = h.ram[OBJ_TYPE + slot];
-        self.reg.a = self.reg.nz(kind);
+    pub(super) fn load_bounds(&mut self, slot: usize) {
+        let kind = self.ram[OBJ_TYPE + slot];
         if kind >= 128 {
             return;
         }
-        h.ram[OBJECT_SLOT] = slot as u8;
-        let table = h.data.entry(tables::SPRITES_ROOT, 0);
-        let definition = h.word(table + 2 * u16::from(kind));
-        let boxes = definition + 0x5d;
-        h.put_ptr(SPRITE_TABLE_PTR, definition);
-        h.put_ptr(SPRITE_DEF_PTR, boxes);
+        self.ram[OBJECT_SLOT] = slot as u8;
+        let table = self.data.entry(tables::SPRITES_ROOT, 0);
+        let boxes = self.word(table + 2 * u16::from(kind)) + 0x5d;
         // Table offsets are one byte, so a defeated pose of 128 reads entry 0.
-        let pose = h.ram[OBJ_POSE + slot].wrapping_mul(4);
+        let pose = self.ram[OBJ_POSE + slot].wrapping_mul(4);
         for i in 0..4 {
-            h.ram[BOX_DX + usize::from(i)] = h.read(boxes + u16::from(pose.wrapping_add(i)));
+            self.ram[BOX_DX + usize::from(i)] = self.read(boxes + u16::from(pose.wrapping_add(i)));
         }
-        self.update_bounds()
+        self.update_bounds(slot);
     }
-    pub(super) fn move_object(&mut self) {
-        self.load_bounds();
-        let slot = self.reg.x as usize;
-        self.hw.ram[UNUSED_753] = 0;
-        if self.hw.ram[OBJ_ACTIVE + slot] == 0 || (slot >= 4 && self.hw.ram[FREEZE] >= 128) {
+    pub(super) fn move_object(&mut self, slot: usize) {
+        self.load_bounds(slot);
+        if self.ram[OBJ_ACTIVE + slot] == 0 || (slot >= 4 && self.ram[FREEZE] >= 128) {
             return;
         }
         // Resolve OBJ_XLO before reading vertical speed. Walls can change the next move.
-        let dx = self.hw.ram[VELOCITY_X + slot] as i8;
+        let dx = self.ram[VELOCITY_X + slot] as i8;
         if dx != 0 {
             if dx < 0 {
-                self.hw.ram[STEP_LENGTH] = dx.unsigned_abs()
+                self.ram[STEP_LENGTH] = dx.unsigned_abs()
             }
-            let x = self.hw.object_position(slot).0;
-            self.hw.set_object_x(slot, x.wrapping_add_signed(dx.into()));
-            if self.hw.ram[OBJ_TYPE + slot] < 128 {
-                self.update_bounds()
+            let x = self.object_position(slot).0;
+            self.set_object_x(slot, x.wrapping_add_signed(dx.into()));
+            if self.ram[OBJ_TYPE + slot] < 128 {
+                self.update_bounds(slot)
             }
-            self.hw.resolve_terrain(slot, Axis::Horizontal);
+            self.resolve_terrain(slot, Axis::Horizontal);
         }
-        let dy = self.hw.ram[VELOCITY_Y + slot] as i8;
+        let dy = self.ram[VELOCITY_Y + slot] as i8;
         if dy != 0 {
-            let y = self.hw.object_position(slot).1;
-            if self.hw.ram[VERTICAL_WRAP] == 0 {
+            let y = self.object_position(slot).1;
+            if self.ram[VERTICAL_WRAP] == 0 {
                 if dy < 0 {
-                    self.hw.ram[STEP_LENGTH] = dy.unsigned_abs()
+                    self.ram[STEP_LENGTH] = dy.unsigned_abs()
                 }
-                self.hw.set_object_y(slot, y.wrapping_add_signed(dy.into()));
+                self.set_object_y(slot, y.wrapping_add_signed(dy.into()));
             } else {
-                self.hw.ram[OBJ_YLO + slot] = vertical_step(y as u8, dy);
+                self.ram[OBJ_YLO + slot] = vertical_step(y as u8, dy);
             }
-            if self.hw.ram[OBJ_TYPE + slot] < 128 {
-                self.update_bounds()
+            if self.ram[OBJ_TYPE + slot] < 128 {
+                self.update_bounds(slot)
             }
-            self.hw.resolve_terrain(slot, Axis::Vertical);
+            self.resolve_terrain(slot, Axis::Vertical);
         }
-        let r = &mut self.hw.ram;
+        let r = &mut self.ram;
         if r[ANIMATING + slot] >= 128 && r[GAME_TICK] & r[ANIMATION_MASK + slot] == 0 {
             r[OBJ_FRAME + slot] = r[OBJ_FRAME + slot].wrapping_add(1) & 7;
         }

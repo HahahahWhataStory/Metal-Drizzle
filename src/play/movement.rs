@@ -4,7 +4,7 @@ use super::objects::vertical_step;
 use super::physics::collision_address;
 use crate::ram::button::*;
 use crate::ram::*;
-use crate::{machine::Hardware, routines::tables};
+use crate::{machine::Hardware, tables};
 
 const FALLING: u8 = 26;
 
@@ -54,7 +54,7 @@ fn hurt(r: &mut [u8], crushed: bool) {
     if r[HEALTH] != 0 {
         r[OBJ_DELAY] = 128;
         r[OBJ_ACTIVE] = 128;
-        r.copy_within(MODE..HANDLER_PTR, SAVED_MODE);
+        r.copy_within(MODE..=SUBMODE, SAVED_MODE);
         r[SLOT_ZERO_MASK] = 0;
         r[ATTACKER] = 0;
     } else {

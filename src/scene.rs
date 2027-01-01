@@ -11,16 +11,19 @@ use bytemuck::{Pod, Zeroable};
 /// Background tiles in a scene, including those partly out of view.
 pub const COLUMNS: usize = 64;
 pub const ROWS: usize = 31;
-/// A tile that shows only the backdrop.
+/// A tile that shows only the backdrop, or a cell that shows nothing.
 const BLANK: u32 = 1 << 31;
 
-const FLIP_X: u32 = 1;
-const FLIP_Y: u32 = 2;
+// Parts of a cell, above the number of its tile.
+const FLIP_X: u32 = 1 << 28;
+const FLIP_Y: u32 = 1 << 29;
 /// Hidden by the background.
-const BEHIND: u32 = 4;
-const SOLID: u32 = 8;
+const BEHIND: u32 = 1 << 30;
+
+// Kinds of quads.
+const SOLID: u32 = 1;
 /// Limited to the area that the game uses for sprites.
-const SPRITE: u32 = 16;
+const SPRITE: u32 = 2;
 
 /// Matches `View` in the shader.
 #[repr(C)]
@@ -34,15 +37,40 @@ pub struct View {
     sprites: [i32; 2],
     palette: [u32; 16],
 }
+/// A rectangle with a grid of cells: a whole metasprite, or a line of text.
 /// Matches the instance attributes in the shader.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct Quad {
     at: [i32; 2],
     size: [u32; 2],
-    tile: u32,
+    /// Width and height in cells.
+    grid: [u32; 2],
+    /// The first cell, or the color of a solid quad.
+    first: u32,
     flags: u32,
+}
+/// An 8 by 8 pixel part of a quad.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub struct Cell {
+    tile: u32,
     colors: [u32; 3],
+}
+impl Cell {
+    const EMPTY: Self = Self {
+        tile: BLANK,
+        colors: [0; 3],
+    };
+    fn new(tile: u32, attr: u8, colors: [u32; 3]) -> Self {
+        let mut tile = tile;
+        for (bit, flag) in [(64, FLIP_X), (128, FLIP_Y), (32, BEHIND)] {
+            if attr & bit != 0 {
+                tile |= flag;
+            }
+        }
+        Self { tile, colors }
+    }
 }
 
 pub struct Scene {
@@ -50,6 +78,8 @@ pub struct Scene {
     pub tiles: Vec<u32>,
     /// From front to back. The first visible pixel wins.
     pub quads: Vec<Quad>,
+    /// What the quads show.
+    pub cells: Vec<Cell>,
 }
 
 impl Scene {
@@ -67,6 +97,7 @@ impl Scene {
             },
             tiles: vec![BLANK; COLUMNS * ROWS],
             quads: Vec::new(),
+            cells: Vec::new(),
         }
     }
     /// The game's picture. If the width allows, stages continue on both sides.
@@ -134,10 +165,22 @@ impl Scene {
             let edge = if wide { 0 } else { origin };
             let sprites = video.sprites.sprites.iter().map(|s| (s, origin));
             for (s, left) in sprites.chain(video.sprites.hud.iter().map(|s| (s, edge))) {
-                let own = s.colors.filter(|_| wide);
-                let colors = own.unwrap_or_else(|| colors(s.attr));
-                let at = (s.x + left, s.y);
-                self.sprite(at, &s.tiles, s.attr, colors.map(|c| video.color(c)));
+                // Each cell has an upper and a lower tile.
+                for (i, row) in s.cells.chunks(s.columns).flat_map(|r| [(0, r), (1, r)]) {
+                    self.cells.extend(row.iter().map(|cell| {
+                        let Some(cell) = cell else {
+                            return Cell::EMPTY;
+                        };
+                        let own = cell.colors.filter(|_| wide);
+                        let colors = own.unwrap_or_else(|| colors(cell.attr));
+                        let half = i ^ usize::from(cell.attr >> 7);
+                        let colors = colors.map(|c| video.color(c));
+                        Cell::new(cell.tiles[half], cell.attr, colors)
+                    }));
+                }
+                // Sprites appear one line below their position.
+                let at = [s.x + left, s.y + 1];
+                self.quad(at, [s.columns, 2 * s.rows()], 1, SPRITE);
             }
             return;
         }
@@ -157,43 +200,57 @@ impl Scene {
             }
         }
     }
+    /// A single sprite of the original list.
     fn sprite(&mut self, (x, y): (i32, u8), tiles: &[u32], attr: u8, colors: [u32; 3]) {
-        let mut flags = SPRITE;
-        for (bit, flag) in [(64, FLIP_X), (128, FLIP_Y), (32, BEHIND)] {
-            if attr & bit != 0 {
-                flags |= flag;
+        let mut cells: Vec<_> = tiles.iter().map(|&t| Cell::new(t, attr, colors)).collect();
+        if attr & 128 != 0 {
+            cells.reverse();
+        }
+        self.cells.extend(cells);
+        self.quad([x, i32::from(y) + 1], [1, tiles.len()], 1, SPRITE);
+    }
+    /// The same picture with a quad for each cell.
+    #[cfg(test)]
+    pub fn split(&self) -> Self {
+        let mut quads = Vec::new();
+        for quad in &self.quads {
+            for i in 0..quad.grid[0] * quad.grid[1] {
+                let (x, y) = (i % quad.grid[0], i / quad.grid[0]);
+                quads.push(Quad {
+                    at: [quad.at[0] + 8 * x as i32, quad.at[1] + 8 * y as i32],
+                    size: [8; 2],
+                    grid: [1; 2],
+                    first: quad.first + i,
+                    ..*quad
+                });
             }
         }
-        for (i, &tile) in tiles.iter().enumerate() {
-            let row = if attr & 128 != 0 {
-                tiles.len() - 1 - i
-            } else {
-                i
-            };
-            self.quads.push(Quad {
-                // Sprites appear one line below their position.
-                at: [x, i32::from(y) + 1 + 8 * row as i32],
-                size: [8; 2],
-                tile,
-                flags,
-                colors,
-            });
+        Self {
+            view: self.view,
+            tiles: self.tiles.clone(),
+            quads,
+            cells: self.cells.clone(),
         }
+    }
+    /// Show the cells that were added last.
+    fn quad(&mut self, at: [i32; 2], grid: [usize; 2], scale: u32, flags: u32) {
+        let size = grid.map(|n| n as u32 * 8 * scale);
+        self.quads.push(Quad {
+            at,
+            size,
+            grid: grid.map(|n| n as u32),
+            first: (self.cells.len() - grid[0] * grid[1]) as u32,
+            flags,
+        });
     }
     /// Text in the cartridge's lettering, independent of the game's banks.
     pub fn text(&mut self, (x, y): (i32, i32), text: &str, color: u8, scale: u32) {
-        for (i, c) in text.bytes().enumerate() {
-            let Some(glyph) = glyph(c) else {
-                continue;
-            };
-            self.quads.push(Quad {
-                at: [x + (i as u32 * 8 * scale) as i32, y],
-                size: [8 * scale; 2],
-                tile: (LETTERS * 64 + glyph) as u32,
-                flags: 0,
-                colors: [RGB[usize::from(color)]; 3],
-            });
-        }
+        let colors = [RGB[usize::from(color)]; 3];
+        self.cells.extend(text.bytes().map(|c| match glyph(c) {
+            Some(glyph) => Cell::new((LETTERS * 64 + glyph) as u32, 0, colors),
+            None => Cell::EMPTY,
+        }));
+        self.quad([x, y], [text.len(), 1], scale, 0);
     }
     pub fn centered(&mut self, y: i32, text: &str, color: u8, scale: u32) {
         let x = (self.view.size[0] as i32 - 8 * scale as i32 * text.len() as i32) / 2;
@@ -203,9 +260,9 @@ impl Scene {
         self.quads.push(Quad {
             at,
             size,
-            tile: 0,
+            grid: [1; 2],
+            first: RGB[usize::from(color)],
             flags: SOLID,
-            colors: [RGB[usize::from(color)]; 3],
         });
     }
 }

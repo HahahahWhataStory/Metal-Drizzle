@@ -68,6 +68,8 @@ fn replay(case: usize) {
     let mut bytes = vec![[0u8; 4]; W * H];
     let mut samples = [0f32; 800];
     let mut game = Machine::load(&rom).unwrap();
+    let record = std::env::var_os("RECORD").is_some();
+    let mut recorded = Vec::new();
     for f in 1..=FRAMES {
         let offset = (case * FRAMES + f - 1) * 48;
         let expected = &REFERENCE[offset..offset + 48];
@@ -81,11 +83,8 @@ fn replay(case: usize) {
         let mut av = Sha256::new();
         av.update(bytes.as_flattened());
         av.update(samples.map(f32::to_le_bytes).as_flattened());
-        assert_eq!(
-            &av.finalize()[..],
-            &expected[..32],
-            "{name} frame {f} picture/audio"
-        );
+        let av = av.finalize();
+        assert_eq!(&av[..], &expected[..32], "{name} frame {f} picture/audio");
 
         let ram = &game.hw.ram;
         let mut state = Sha256::new();
@@ -94,15 +93,20 @@ fn replay(case: usize) {
         } else {
             // Interrupted draws can stop at different points inside a column.
             // Compare input, counters, modes, sprite list and random seed.
-            state.update(&ram[FRAME_BUSY..HANDLER_PTR]);
+            state.update(&ram[FRAME_BUSY..=SUBMODE]);
             state.update(&ram[OAM_Y..COLLISION_GRID]);
             state.update(&ram[RANDOM_SEED..CAMERA_END]);
         }
-        assert_eq!(
-            &state.finalize()[..16],
-            &expected[32..],
-            "{name} frame {f} state"
-        );
+        let state = state.finalize();
+        if record {
+            recorded.extend_from_slice(&av);
+            recorded.extend_from_slice(&state[..16]);
+            continue;
+        }
+        assert_eq!(&state[..16], &expected[32..], "{name} frame {f} state");
+    }
+    if record {
+        std::fs::write(format!("target/{case}.part"), recorded).unwrap();
     }
 }
 

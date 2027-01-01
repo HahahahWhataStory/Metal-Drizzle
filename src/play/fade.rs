@@ -1,6 +1,6 @@
 //! Fixed-bank palette fades. Each step moves every color one brightness row,
 //! so a fade takes at most four uploads and ends when nothing changes.
-use crate::machine::Hardware;
+use crate::machine::{Hardware, Machine};
 use crate::ram::*;
 
 const BLACK: u8 = 0x0f;
@@ -58,7 +58,7 @@ impl Hardware {
     }
     pub(super) fn enter_fade_mode(&mut self) {
         let r = &mut self.ram;
-        r.copy_within(MODE..HANDLER_PTR, SAVED_MODE);
+        r.copy_within(MODE..=SUBMODE, SAVED_MODE);
         r[MODE] = mode::FADE;
         r[SUBMODE] = 0;
         r[FADE_CHANGED] = 3;
@@ -77,6 +77,45 @@ impl Hardware {
         r[QUEUE_WRITE] = end;
         r[short(VRAM_QUEUE, end)] = 0;
         r[QUEUE_READ] = 0;
+    }
+}
+
+impl Hardware {
+    /// Give the first color of every palette the color behind everything.
+    pub(super) fn apply_backdrop(&mut self, palettes: usize) {
+        for i in (3..32).step_by(4) {
+            self.ram[palettes + i] = self.ram[BACKDROP_COLOR];
+        }
+    }
+    pub(super) fn blacken_palettes(&mut self) {
+        self.ram[PALETTE_BUFFER..PALETTE_BUFFER + 32].fill(BLACK);
+        self.ram[PALETTE_BACKUP..PALETTE_BACKUP + 32].fill(BLACK);
+    }
+    /// Return to the colors that a fade started from, or leads to.
+    pub(super) fn restore_colors(&mut self, colors: std::ops::Range<usize>) {
+        let kept = PALETTE_BACKUP + colors.start..PALETTE_BACKUP + colors.end;
+        self.ram.copy_within(kept, PALETTE_BUFFER + colors.start);
+    }
+    /// Keep the colors that are shown now as the goal of the next fade.
+    pub(super) fn keep_colors(&mut self, colors: std::ops::Range<usize>) {
+        self.ram.copy_within(
+            PALETTE_BUFFER + colors.start..PALETTE_BUFFER + colors.end,
+            PALETTE_BACKUP + colors.start,
+        );
+    }
+    /// Fade out first, and then go on with the current mode.
+    pub(super) fn leave_through_fade(&mut self) {
+        self.enter_fade_mode();
+        self.ram[SUBMODE] = 1;
+    }
+}
+
+impl Machine {
+    /// One frame of a fade to the kept colors, or away from the current ones.
+    pub(super) fn fade_step(&mut self, entering: bool) {
+        if self.hw.fade(entering) {
+            self.send_palette();
+        }
     }
 }
 

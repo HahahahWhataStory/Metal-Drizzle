@@ -1,8 +1,7 @@
 //! Names for the original's 2 KiB of work memory.
 //!
 //! The game logic keeps its state where the original kept it, which is what
-//! lets it be compared with the original byte by byte. This is the only list of
-//! these places: `tools/translate.py` reads its names from here as well.
+//! lets it be compared with the original byte by byte.
 //!
 //! Numbers of two bytes are stored low byte first. A name without `_LO` or
 //! `_HI` stands for the first byte. Every field of an object is a row of
@@ -32,7 +31,8 @@ pub const SEQUENCE_PTR: usize = 0x28;
 pub const TILE_LIST_PTR: usize = 0x2a;
 /// Attributes of a sprite, or where an upload goes.
 pub const ATTRIBUTE_PTR: usize = 0x2c;
-pub const SCROLL_HANDLER_PTR: usize = 0x2e;
+/// How the background moves, one of `backdrop` in `play::video`.
+pub const BACKDROP: usize = 0x2e;
 
 // Main loop and input
 
@@ -47,14 +47,9 @@ pub const NMI_COUNT: usize = 0x33;
 pub const MODE: usize = 0x34;
 /// The step within the mode.
 pub const SUBMODE: usize = 0x35;
-pub const HANDLER_PTR: usize = 0x36;
-/// The group of routines that holds the modes.
+/// 1 while the ending scenes run, which have steps of their own.
 pub const MODE_GROUP: usize = 0x38;
-/// The group of routines in use.
-pub const ACTIVE_GROUP: usize = 0x3a;
-pub const SUBMODE_TABLE_PTR: usize = 0x3b;
 pub const SCRIPT_PTR: usize = 0x3d;
-pub const VRAM_HANDLER_PTR: usize = 0x3f;
 pub const SKIP_VIDEO: usize = 0x41;
 /// Where the first sprite of this picture goes in the list.
 pub const OAM_BOUNDARY: usize = 0x42;
@@ -97,25 +92,20 @@ pub const BANK_WRITE_BUSY: usize = 0x58;
 /// A place in the stage.
 pub const PROBE_X: usize = 0x59;
 pub const PROBE_Y: usize = 0x5b;
-/// Numbers to multiply or divide.
-pub const OPERAND: usize = 0x59;
-pub const RESULT: usize = 0x5b;
 /// While a sprite is drawn: what is left of a row, of the rows, and its tiles.
 pub const COLUMNS_LEFT: usize = 0x59;
 pub const ROWS_LEFT: usize = 0x5a;
 pub const TILE_COUNT: usize = 0x5b;
-pub const MAPPER_REG: usize = 0x5d;
-pub const MAPPER_VALUE: usize = 0x5e;
 pub const WORK5F: usize = 0x5f;
 /// The object being handled.
 pub const OBJECT_SLOT: usize = 0x60;
-pub const WORK61: usize = 0x61;
+pub const SPRITE_CURSOR: usize = 0x61;
 pub const SPRITE_ATTRIBUTES: usize = 0x62;
 /// Bit 7: the clock that measures the stage for the bonus runs.
 pub const STAGE_CLOCK_RUNNING: usize = 0x63;
 /// Colors of the timer, which blinks when little time is left.
 pub const TIMER_PALETTE: usize = 0x66;
-/// Written after a boss, but never read.
+/// The number of the boss, which the text after the fight shows.
 pub const DEFEATED_BOSS: usize = 0x67;
 /// How far a moving object pushes the player, in two bytes each.
 pub const PUSH_X: usize = 0x68;
@@ -136,7 +126,6 @@ pub const SUPPORT_TILES: usize = 0x72;
 pub const SCREEN_Y: usize = 0x73;
 /// While the player moves: a tile that hurts was touched.
 pub const HAZARD: usize = 0x73;
-pub const DIRECTION_MASK: usize = 0x74;
 /// While objects move: working values.
 pub const WORK72: usize = 0x72;
 pub const WORK73: usize = 0x73;
@@ -272,7 +261,6 @@ pub const FREEZE_TIME: usize = 0x441;
 
 pub const SHOWN_SCORE: usize = 0x450;
 pub const BONUS_SUM: usize = 0x456;
-pub const SAVED_BONUS_SUM: usize = 0x459;
 pub const SCORE_LINE: usize = 0x45c;
 pub const BONUS_LINE: usize = 0x461;
 /// Digits of the bonus for a fast stage: tens of thousands, then lower.
@@ -406,9 +394,6 @@ pub const SKIP_SPRITE_BUILD: usize = 0x701;
 pub const SKIP_AUDIO: usize = 0x702;
 /// The tile that clears the picture, or a working value.
 pub const FILL_TILE: usize = 0x703;
-pub const BANK_CALL_PTR: usize = 0x704;
-/// A number of three bytes that becomes [`DECIMAL_DIGITS`].
-pub const DECIMAL_INPUT: usize = 0x706;
 pub const DECIMAL_DIGITS: usize = 0x709;
 /// Parts of a pixel, below [`CAMERA_XLO`] and [`CAMERA_YLO`].
 pub const CAMERA_X_FRACTION: usize = 0x70f;
@@ -517,6 +502,25 @@ pub const SOUND_COMMAND: usize = 0x7f7;
 pub const CURRENT_PULSE: usize = 0x7fb;
 pub const RAM_SIZE: usize = 2048;
 
+/// Two bytes each that only the original's own program needed.
+pub const ORIGINAL_ONLY: [usize; 6] = [0x36, 0x39, 0x3b, 0x3f, 0x5d, 0x704];
+
+/// Working values. Nothing may depend on them after the calculation that wrote
+/// them, so the comparisons with earlier versions skip them.
+pub const SCRATCH: [std::ops::RangeInclusive<usize>; 11] = [
+    DIGIT_SCRATCH..=DIGIT_SCRATCH,
+    BANK_WRITE_BUSY..=WORK5F,
+    SPRITE_CURSOR..=SPRITE_ATTRIBUTES,
+    COLLISION_CELL_PTR..=COLLISION_CELL_PTR + 1,
+    SCREEN_X..=SPRITE_BANK,
+    SPEED_DIFFERENCE..=SPEED_DIFFERENCE,
+    PASSWORD_SCORE..=PASSWORD_WORK + 2,
+    THINK_MASK..=TURN_MASK,
+    FILL_TILE..=DECIMAL_DIGITS + 5,
+    UNUSED_753..=UNUSED_753,
+    PARENT_SLOT..=PARENT_SLOT,
+];
+
 /// A place counted from `base`. As in the original, it continues at the start
 /// when it passes the end.
 #[inline]
@@ -529,7 +533,7 @@ pub const fn short(base: usize, index: u8) -> usize {
     (base + index as usize) % 256
 }
 
-/// Values of [`MODE`]. Each has its steps in `routines::tables::MODES`.
+/// Values of [`MODE`]. `play::steps` has the steps of each.
 #[allow(dead_code)]
 pub mod mode {
     pub const PLAY: u8 = 0;
@@ -539,6 +543,8 @@ pub mod mode {
     pub const SCREEN: u8 = 4;
     pub const INTRO: u8 = 5;
     pub const BOSS_DEFEAT: u8 = 6;
+    pub const STAGE_CLEAR: u8 = 8;
+    pub const PASSWORD: u8 = 9;
     pub const TITLE: u8 = 10;
 }
 

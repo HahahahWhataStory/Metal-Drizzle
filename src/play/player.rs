@@ -1,7 +1,8 @@
-//! Pair 0 gameplay, pause and gravity-relative animation selection.
+//! Gameplay, pause and gravity-relative animation selection.
+use super::stage_start::{Gameplay, Pause};
+use crate::machine::{Hardware, Machine};
 use crate::ram::button::*;
 use crate::ram::*;
-use crate::{machine::Machine, routines::at};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Pose {
@@ -128,94 +129,166 @@ impl Machine {
         r[OBJ_FRAME] = next.frame;
         r[ANIMATING] = if next.playing { 128 } else { 0 };
     }
-    fn player_contacts(&mut self) -> Result<(), String> {
+    fn player_contacts(&mut self) {
+        const SOLID: u8 = 32;
         self.hw.ram[CARRIED_X..=CARRIED_Y + 1].fill(0);
-        for slot in (3..24).rev() {
-            if self.hw.ram[OBJ_ACTIVE + slot] != 0 && self.hw.ram[COLLISION_FLAGS + slot] & 32 != 0
-            {
-                self.reg.x = slot as u8;
-                self.call(at::COMMON_DCF7, at::MODES_8BEE)?;
-                self.call(at::MODES_8BF9, at::MODES_8BF1)?;
+        for slot in (3..OBJECT_SLOTS).rev() {
+            let r = &self.hw.ram;
+            if r[OBJ_ACTIVE + slot] != 0 && r[COLLISION_FLAGS + slot] & SOLID != 0 {
+                self.carry_player(slot);
             }
         }
-        self.reg.x = 2;
-        Ok(())
     }
-    pub(super) fn gameplay(&mut self) -> Result<u16, String> {
+    /// One frame of the game. A full queue can pause it, so that what follows
+    /// needs to know who asked for it.
+    pub(super) fn gameplay(&mut self, gameplay: Gameplay) {
         self.hw.ram[TARGET_DX..=TARGET_DY].fill(0);
         self.hw.ram[CONTACT] = 0;
         if self.hw.ram[PATH_ACTIVE] >= 128 {
-            self.call(at::MODES_9ED7, at::MODES_AD9D)?
+            self.follow_stage_path();
         }
         self.hw.walk();
         if self.hw.ram[JUMP_TIME] == 0 {
             self.hw.check_support();
         }
-        self.apply_gravity();
+        self.hw.apply_gravity();
         self.hw.move_vertically();
         let dx = self.hw.ram[VELOCITY_X] as i8;
         if dx != 0 {
             self.hw.check_wall(dx > 0);
         }
         self.hw.check_landing();
-        self.player_contacts()?;
-        // Camera movement can fill the tile queue. Return through the frame
-        // dispatcher so the vblank upload can resume this phase next frame.
-        self.reg.save_return(&mut self.hw, at::MODES_ADB7);
-        Ok(at::MODES_AB53)
-    }
-    /// Apply platform motion on top of the player's own, then follow with the
-    /// camera. Column uploads can suspend here, so the rest runs at $AB87.
-    pub(super) fn ride_platform(&mut self) -> u16 {
-        let r = &mut self.hw.ram;
-        let drift = i16::from(r[PLAYER_DRIFT] as i8);
-        r[DIGIT_SCRATCH] = if drift < 0 { 255 } else { 0 };
-        let total = u16::from_le_bytes([r[CARRIED_X], r[CARRIED_X + 1]]).wrapping_add_signed(drift);
-        r[VELOCITY_X] = total as u8;
-        if total == 0 {
-            return at::MODES_AB87;
+        self.player_contacts();
+        if let Some(column) = self.hw.ride_platform() {
+            self.hw.request_column(column);
+            if self.hw.ram[QUEUE_READ] == 0 {
+                self.pending = Some(Pause::Camera(gameplay));
+                return;
+            }
+            self.stream_column();
         }
-        // Only the low byte moves the player, so 128 to 255 also counts as left.
-        let right = (256..0x8000).contains(&total) || total < 128;
-        self.hw.check_wall(right);
-        self.reg.save_return(&mut self.hw, at::MODES_AB87);
-        if right {
-            at::MODES_BBB1
-        } else {
-            at::MODES_BC04
-        }
+        self.finish_gameplay(gameplay);
     }
-    pub(super) fn after_camera(&mut self) -> Result<u16, String> {
+    /// Draw the column that had to wait for the queue.
+    pub(super) fn follow_camera(&mut self, gameplay: Gameplay) {
+        self.stream_column();
+        self.finish_gameplay(gameplay);
+    }
+    fn finish_gameplay(&mut self, gameplay: Gameplay) {
+        self.hw.finish_ride();
         if self.hw.ptr(PUSH_Y) != 0 {
             self.hw.check_platform_crush();
         }
-        self.advance_jump();
-        self.refresh_objects()?;
+        self.hw.advance_jump();
+        self.refresh_objects();
         let r = &mut self.hw.ram;
         if r[OBJ_ACTIVE] >= 128 && r[ANIMATING] >= 128 && r[GAME_TICK] & r[ANIMATION_MASK] == 0 {
             r[OBJ_FRAME] = r[OBJ_FRAME].wrapping_add(1) & 7;
         }
         if self.start_pressed() {
             let r = &mut self.hw.ram;
-            r.copy_within(MODE..HANDLER_PTR, SAVED_MODE);
+            r.copy_within(MODE..=SUBMODE, SAVED_MODE);
             r[PRIORITY_SOUND] = 0x11;
             r[TIMER_PAUSED] = 128;
             r[MODE] = mode::PAUSE;
             r[SUBMODE] = 0;
             r[SOUND_COMMAND] = 0;
         }
-        if self.hw.ram[FLIPPING_GRAVITY] >= 128 {
-            return Ok(at::MODES_ACD3);
+        self.hw.animate_player();
+        self.hw.update_weapons();
+        self.hw.ram[PUSHED] = 0;
+        self.hw.scroll_effect();
+        self.hw.scroll_camera();
+        self.actor_frame();
+        match gameplay {
+            Gameplay::Play => {}
+            Gameplay::Demo => self.finish_demo_frame(),
+            Gameplay::Cleared(clearing) => self.finish_cleared(clearing),
         }
-        let r = &mut self.hw.ram;
+    }
+}
+
+impl Hardware {
+    /// Apply platform motion on top of the player's own, then follow with the
+    /// camera. Returns the column that comes into view.
+    fn ride_platform(&mut self) -> Option<u8> {
+        let drift = i16::from(self.ram[PLAYER_DRIFT] as i8);
+        let total = self.ptr(CARRIED_X).wrapping_add_signed(drift);
+        self.ram[VELOCITY_X] = total as u8;
+        if total == 0 {
+            return None;
+        }
+        // Only the low byte moves the player, so 128 to 255 also counts as left.
+        let right = (256..0x8000).contains(&total) || total < 128;
+        self.check_wall(right);
+        self.track_camera(right)
+    }
+    fn animate_player(&mut self) {
+        if self.ram[FLIPPING_GRAVITY] >= 128 {
+            return self.flip_player();
+        }
+        let r = &mut self.ram;
         if r[OBJ_POSE] == 7 && r[OBJ_FRAME] >= 5 {
             r[OBJ_FRAME] = 3;
             r[ANIMATING] = 0;
         }
-        if self.hw.ram[TURNING] < 128 {
-            Self::player_animation(&mut self.hw.ram)
+        if r[TURNING] < 128 {
+            Machine::player_animation(r);
         }
-        Ok(at::MODES_AF7D)
+    }
+    /// Turn the robot over in the middle of its somersault. With the gravity
+    /// attack the enemies turn over as well, when it ends.
+    fn flip_player(&mut self) {
+        const SOMERSAULT: u8 = 4;
+        const ATTACK: u8 = 5;
+        const ATTACKED: u8 = 255;
+        let r = &mut self.ram;
+        let frame = r[OBJ_FRAME];
+        let turn = match r[OBJ_POSE] {
+            _ if r[JUMP_TIME] == 0 => {
+                if std::mem::take(&mut r[FLIPPING_GRAVITY]) != ATTACKED {
+                    self.turn_enemies_over();
+                }
+                true
+            }
+            SOMERSAULT => {
+                if frame >= 5 {
+                    r[OBJ_POSE] = 7;
+                    r[OBJ_FRAME] = 4;
+                }
+                frame == 3
+            }
+            ATTACK => {
+                if frame == 5 {
+                    r[OBJ_FRAME] = 3;
+                    if std::mem::replace(&mut r[FLIPPING_GRAVITY], ATTACKED) != ATTACKED {
+                        self.turn_enemies_over();
+                    }
+                }
+                frame == 2
+            }
+            _ => {
+                if frame >= 5 {
+                    r[OBJ_FRAME] = 3;
+                    r[FLIPPING_GRAVITY] = 0;
+                    r[ANIMATING] = 0;
+                    self.turn_enemies_over();
+                }
+                false
+            }
+        };
+        if turn {
+            self.ram[OBJ_RENDER_FLAGS] = self.ram[OBJ_RENDER_FLAGS] & 127 | self.ram[GRAVITY];
+        }
+    }
+    fn turn_enemies_over(&mut self) {
+        let r = &mut self.ram;
+        for slot in 1..OBJECT_SLOTS {
+            if r[OBJ_ACTIVE + slot] >= 128 && r[COLLISION_FLAGS + slot] >= 128 {
+                r[OBJ_RENDER_FLAGS + slot] ^= 128;
+                r[JUMP_TIME + slot] = 0;
+            }
+        }
     }
 }
 

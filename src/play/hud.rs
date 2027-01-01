@@ -1,6 +1,6 @@
 //! HUD digits use two adjacent 8x8 tiles per sprite.
 use super::cheats::Cheat;
-use crate::machine::Machine;
+use crate::machine::Hardware;
 use crate::ram::*;
 
 fn digit(r: &mut [u8], cursor: u8, x: u8, y: u8, n: u8, palette: u8) -> u8 {
@@ -37,10 +37,10 @@ fn tick(r: &mut [u8]) -> bool {
     }
     true
 }
-impl Machine {
+impl Hardware {
     pub(super) fn draw_hud(&mut self, mut cursor: u8, limit: u8) -> u8 {
-        let frozen = self.hw.cheating(Cheat::StopTimer);
-        let r = &mut self.hw.ram;
+        let frozen = self.cheating(Cheat::StopTimer);
+        let r = &mut self.ram;
         let mut leading = true;
         for i in (0..6).rev() {
             let d = r[SCORE_DIGITS + i];
@@ -61,7 +61,6 @@ impl Machine {
                 }
             }
         }
-        r[WORK61] = cursor;
         let running = r[TIMER_PAUSED] < 128;
         let visible = !running || frozen || tick(r);
         if visible {
@@ -86,7 +85,7 @@ impl Machine {
         cursor
     }
     pub(super) fn add_score(&mut self, base: usize) {
-        let r = &mut self.hw.ram;
+        let r = &mut self.ram;
         for i in 0..6 {
             let sum = r[base + i].wrapping_add(r[DIGIT_SCRATCH + i]);
             r[base + i] = if sum >= 10 {
@@ -96,28 +95,6 @@ impl Machine {
                 sum
             };
         }
-        self.reg.a = r[base + 5];
-        self.reg.x = 6;
-        self.reg.compare(6, 6);
-    }
-    pub(super) fn decimal_digits(&mut self) {
-        let r = &mut self.hw.ram;
-        let mut n = u32::from_le_bytes([
-            r[DECIMAL_INPUT],
-            r[DECIMAL_INPUT + 1],
-            r[DECIMAL_INPUT + 2],
-            0,
-        ]);
-        for (i, power) in [100000, 10000, 1000, 100, 10, 1].into_iter().enumerate() {
-            r[DECIMAL_DIGITS + i] = (n / power) as u8;
-            n %= power;
-        }
-        r[DECIMAL_INPUT] = r[DECIMAL_DIGITS + 5];
-        r[DECIMAL_INPUT + 1] = 0;
-        r[DECIMAL_INPUT + 2] = 0;
-        self.reg.x = 255;
-        self.reg.carry = false;
-        self.reg.a = self.reg.nz(r[DECIMAL_DIGITS + 5]);
     }
 }
 #[cfg(test)]
