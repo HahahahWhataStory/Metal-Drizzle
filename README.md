@@ -24,13 +24,13 @@ Launch from the same folder each time. The game reads `assets/` and saves your p
 
 Windows and Linux use Vulkan and need a Vulkan-capable graphics driver. macOS uses Metal by default. To use Vulkan on macOS, install the Vulkan loader and [MoltenVK](https://github.com/KhronosGroup/MoltenVK), then run `./metal-drizzle --vulkan`.
 
-Keyboard input works out of the box. For controller support, install [SDL 3](https://www.libsdl.org/) before starting the game.
+Keyboard and controller input work out of the box. There is nothing else to install.
 
-| System | SDL 3 setup |
+| System | Controllers |
 | --- | --- |
-| Windows | Place the x64 `SDL3.dll` next to `metal-drizzle.exe`. |
-| macOS | Run `brew install sdl3`. |
-| Linux | Install the SDL 3 runtime package that provides `libSDL3.so.0`. |
+| Windows | Xbox (XInput) controllers, the DualSense and DualSense Edge, the 2026 Steam Controller, and others through DirectInput. |
+| macOS | Controllers that macOS supports through its Game Controller framework. |
+| Linux | Controllers that SDL 2 has a mapping for. SDL 2 is built into the game. |
 
 ## Extra
 
@@ -67,7 +67,7 @@ Install the latest stable [Rust toolchain](https://rustup.rs/) and the build too
 | --- | --- |
 | Windows | Visual Studio Build Tools with **Desktop development with C++** and the Windows SDK. Use the MSVC Rust toolchain. |
 | macOS | Install the Xcode Command Line Tools with `xcode-select --install`. |
-| Linux | Install a C toolchain, pkg-config, and ALSA development headers. On Debian or Ubuntu, run `sudo apt install build-essential pkg-config libasound2-dev`. |
+| Linux | Install a C toolchain, CMake, pkg-config, and the ALSA and udev development headers. On Debian or Ubuntu, run `sudo apt install build-essential cmake pkg-config libasound2-dev libudev-dev`. |
 
 From the directory containing `Cargo.toml`, build and launch the game with Cargo.
 
