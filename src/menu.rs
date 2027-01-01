@@ -27,7 +27,7 @@ const LEFT: i32 = 32;
 #[cfg(test)]
 const ROW_WIDTH: i32 = W as i32 - 2 * LEFT;
 const FIRST_ROW: i32 = 104;
-const ROW_HEIGHT: i32 = 14;
+const ROW_HEIGHT: i32 = 13;
 /// Pages with controls have more and wider rows.
 const CONTROLS_LEFT: i32 = 8;
 const CONTROLS_FIRST: i32 = 92;
@@ -39,6 +39,7 @@ const PATIENCE: u32 = 300;
 enum Action {
     Fullscreen,
     Widescreen,
+    FullMusic,
     Stage,
     Open(Page),
     Toggle(Cheat),
@@ -47,12 +48,15 @@ enum Action {
     Resume,
     Quit,
 }
-use Action::{Bind, Fullscreen, Open, Quit, ResetControls, Resume, Stage, Toggle, Widescreen};
+use Action::{
+    Bind, FullMusic, Fullscreen, Open, Quit, ResetControls, Resume, Stage, Toggle, Widescreen,
+};
 
 type Row = (&'static str, &'static str, Action);
-const MAIN: [Row; 6] = [
+const MAIN: [Row; 7] = [
     ("DISPLAY", "WINDOWED OR FULLSCREEN", Fullscreen),
     ("WIDESCREEN", "SEE MORE OF THE STAGE", Widescreen),
+    ("FULL MUSIC", "EFFECTS NEVER INTERRUPT IT", FullMusic),
     ("STAGE", "LEFT, RIGHT: CHOOSE A STAGE", Stage),
     ("CONTROLS", "CHOOSE YOUR BUTTONS", Open(Page::Controls)),
     ("CHEATS", "MAKE THE GAME EASIER", Open(Page::Cheats)),
@@ -195,6 +199,7 @@ pub enum Request {
     StartStage(u8),
     ToggleFullscreen,
     ToggleWidescreen,
+    ToggleFullMusic,
     Unbind(Device, Control),
     ResetControls(Device),
     Quit,
@@ -288,6 +293,7 @@ impl Menu {
             (_, Toggle(cheat)) => cheats.toggle(cheat),
             (_, Fullscreen) => return Some(Request::ToggleFullscreen),
             (_, Widescreen) => return Some(Request::ToggleWidescreen),
+            (_, FullMusic) => return Some(Request::ToggleFullMusic),
             (Input::Left | Input::Right, Open(_) | ResetControls | Resume | Quit) => {}
         }
         None
@@ -360,6 +366,7 @@ impl Menu {
             let state = match action {
                 Toggle(cheat) => Some(on(hw.cheats.is_on(cheat))),
                 Widescreen => Some(on(display.widescreen)),
+                FullMusic => Some(on(display.full_music)),
                 Fullscreen if display.fullscreen => Some(("FULLSCREEN".into(), false)),
                 Fullscreen => Some(("WINDOWED".into(), false)),
                 Stage => Some((hw.stage_name(self.stage), false)),
@@ -420,6 +427,8 @@ mod tests {
         press(Input::Down);
         assert_eq!(press(Input::Right), Some(Request::ToggleWidescreen));
         press(Input::Down);
+        assert_eq!(press(Input::Select), Some(Request::ToggleFullMusic));
+        press(Input::Down);
         press(Input::Left);
         assert_eq!(press(Input::Select), Some(Request::StartStage(STAGES - 1)));
         assert!(!menu.open);
@@ -433,7 +442,7 @@ mod tests {
         let mut menu = Menu::default();
         let mut cheats = Cheats::default();
         menu.show(None);
-        for _ in 0..4 {
+        for _ in 0..5 {
             menu.press(Input::Down, &mut cheats);
         }
         menu.press(Input::Select, &mut cheats);
@@ -443,7 +452,7 @@ mod tests {
         menu.press(Input::Left, &mut cheats);
         assert!(!cheats.is_on(Cheat::Invincible));
         menu.press(Input::Back, &mut cheats);
-        assert!(menu.open && menu.page == Page::Main && menu.row == 4);
+        assert!(menu.open && menu.page == Page::Main && menu.row == 5);
         menu.press(Input::Select, &mut cheats);
         menu.press(Input::Close, &mut cheats);
         assert!(!menu.open);
@@ -467,7 +476,7 @@ mod tests {
         let mut cheats = Cheats::default();
         menu.show(None);
         let mut press = |menu: &mut Menu, input| menu.press(input, &mut cheats);
-        for input in [Input::Down; 3].into_iter().chain([Input::Select; 2]) {
+        for input in [Input::Down; 4].into_iter().chain([Input::Select; 2]) {
             press(&mut menu, input);
         }
         assert_eq!(menu.page, Page::Controller);
@@ -496,7 +505,7 @@ mod tests {
         assert_eq!(press(&mut menu, Input::Select), reset);
         press(&mut menu, Input::Back);
         press(&mut menu, Input::Back);
-        assert!(menu.open && menu.page == Page::Main && menu.row == 3);
+        assert!(menu.open && menu.page == Page::Main && menu.row == 4);
     }
     #[test]
     fn long_lists_of_buttons_are_cut() {
@@ -540,7 +549,7 @@ mod tests {
                 let state = match action {
                     Fullscreen => "FULLSCREEN",
                     Stage => "7-7 BOSS",
-                    Toggle(_) | Widescreen => "OFF",
+                    Toggle(_) | Widescreen | FullMusic => "OFF",
                     _ => "",
                 };
                 assert!((label.len() + state.len() + 1) * 8 + 8 <= ROW_WIDTH as usize);

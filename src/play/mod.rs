@@ -28,7 +28,7 @@ mod player;
 mod scenes;
 mod screens;
 mod setup;
-mod sound;
+pub(crate) mod sound;
 mod spawn;
 mod special_sprites;
 mod sprites;

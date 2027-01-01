@@ -49,6 +49,7 @@ struct App {
     repeat: Option<(Device, Source, u32)>,
     focused: bool,
     widescreen: bool,
+    full_music: bool,
     /// What the settings file holds.
     saved: Settings,
     /// Whether Alt, or Option on a Mac, is down.
@@ -99,6 +100,7 @@ pub fn run(
         repeat: None,
         focused: true,
         widescreen: saved.display.widescreen,
+        full_music: saved.display.full_music,
         alt: false,
         reshape: saved.display.fullscreen,
         unsized_window: saved.display.fullscreen,
@@ -280,6 +282,7 @@ impl App {
                     self.widescreen ^= true;
                     self.reshape = true;
                 }
+                Some(Request::ToggleFullMusic) => self.full_music ^= true,
                 Some(Request::Unbind(device, control)) => self.bindings.clear(device, control),
                 Some(Request::ResetControls(device)) => self.bindings.reset(device),
                 Some(Request::Quit) => return false,
@@ -309,6 +312,7 @@ impl App {
     fn play(&mut self, pad: u8) -> Result<(), String> {
         let game = &mut self.game;
         game.hw.wide = self.widescreen;
+        game.hw.full_music = self.full_music;
         if let Some(t) = self.trace.as_mut() {
             t.input(pad, game).map_err(|e| e.to_string())?;
         }
@@ -356,6 +360,7 @@ impl App {
         Display {
             fullscreen: self.fullscreen(),
             widescreen: self.widescreen,
+            full_music: self.full_music,
         }
     }
     /// The system can also enter or leave fullscreen, or ignore a request during

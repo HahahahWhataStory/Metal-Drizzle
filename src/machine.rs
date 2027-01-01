@@ -1,6 +1,6 @@
 use crate::{
     data::{ARENA, Content, Data},
-    play::{cheats::Cheats, stage_start::Pause},
+    play::{cheats::Cheats, sound::OwnChip, stage_start::Pause},
     ram::RAM_SIZE,
     tables::Table,
     video::{Column, Video},
@@ -9,7 +9,11 @@ use rp2a03::{OutputFilter, Region, Rp2a03};
 pub struct Hardware {
     /// Work memory. [`crate::ram`] names its parts.
     pub ram: [u8; RAM_SIZE],
-    apu: Rp2a03,
+    pub(crate) apu: Rp2a03,
+    /// Whether the music plays on, even while sound effects use its channels.
+    pub full_music: bool,
+    /// The music, while it has a sound chip of its own.
+    pub(crate) music: Option<OwnChip>,
     pub data: Data,
     pub video: Video,
     pub cheats: Cheats,
@@ -24,6 +28,9 @@ impl Hardware {
     pub fn mix(&mut self, rate: u32, out: &mut [f32]) {
         // The game plays no recorded samples.
         self.apu.render_mono_f32_with_dma(rate, out, &mut |_| 0);
+        if let Some(music) = &mut self.music {
+            music.add(rate, out);
+        }
     }
 }
 impl Hardware {
@@ -80,6 +87,8 @@ impl Machine {
         let hw = Hardware {
             ram: [0; RAM_SIZE],
             apu: Rp2a03::new(Region::Ntsc).with_output_filter(OutputFilter::NesAnalog),
+            full_music: false,
+            music: None,
             data: Data::new(content)?,
             video: Video::new(&content.chr),
             cheats: Cheats::default(),
