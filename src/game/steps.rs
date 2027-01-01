@@ -75,12 +75,14 @@ impl Machine {
             // The last stages and the paths use steps of their own.
             (mode::STAGE_CLEAR, 2 | 5 | 0x10) if h.extra.rush => h.enter_supply(),
             (mode::SUPPLY, 0) => h.supply_frame(),
+            (mode::RESULTS, 0) => self.results_frame(),
             (mode::ARENA, 0) => h.enter_arena(),
             (mode::STAGE_CLEAR, 0 | 3 | 0x0e) => self.play_cleared(Clearing::Explode),
             (mode::STAGE_CLEAR, 1 | 4 | 0x0f) => self.play_cleared(Clearing::Settle),
             (mode::STAGE_CLEAR, 2) => self.play_cleared(Clearing::ShowBonus),
             (mode::STAGE_CLEAR, 5) => self.play_cleared(Clearing::Leave),
             (mode::STAGE_CLEAR, 6) => self.fade_to_white(),
+            (mode::STAGE_CLEAR, 7) if h.extra.rush => h.show_results(),
             (mode::STAGE_CLEAR, 7) => h.start_ending(),
             (mode::STAGE_CLEAR, 8) => h.fly_in(),
             (mode::STAGE_CLEAR, 9) => self.fly_out(),
@@ -93,7 +95,6 @@ impl Machine {
             (mode::STAGE_CLEAR, 0x0c) => self.wait_on_score(),
             (mode::STAGE_CLEAR, 0x0d) => self.leave_bonus(),
             (mode::STAGE_CLEAR, 0x10) => self.play_cleared(Clearing::Continue),
-            (mode::STAGE_CLEAR, 0x11) if h.extra.rush => self.restart = true,
             (mode::STAGE_CLEAR, 0x11) => h.finish_ending(),
             (mode::STAGE_CLEAR, 0x12) => {
                 if h.wait_for_next_step() {

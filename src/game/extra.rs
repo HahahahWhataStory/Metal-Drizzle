@@ -4,6 +4,7 @@ use super::{
     STAGES,
     battle::{Battle, Outcome},
     robot::Robot,
+    rush::Run,
     screens::RED_ALERT,
 };
 use crate::{
@@ -19,6 +20,7 @@ pub(crate) struct Extra {
     on_extra: bool,
     held: u8,
     pub(super) rush: bool,
+    pub(super) run: Run,
     pub(super) mirror: bool,
     supply: Option<Supply>,
     battle: Option<Battle>,
@@ -176,7 +178,7 @@ impl Hardware {
     }
 
     /// Which fight of the rush a boss stage is, from one.
-    fn fight(&self, level: u8) -> usize {
+    pub(super) fn fight(&self, level: u8) -> usize {
         (0..=level)
             .filter(|&i| self.data.stage(i).number[1] == 0)
             .count()
@@ -372,7 +374,7 @@ impl Hardware {
             });
             return Some(s);
         }
-        None
+        self.results_scene(width)
     }
 
     pub fn title_options(&self, s: &mut Scene, width: u32) {
@@ -469,6 +471,10 @@ mod tests {
                     g.hw.ram[SUBMODE],
                     super::super::stage_clear::step::START_ENDING
                 );
+                for _ in 0..200 {
+                    g.frame_two([0, 0]).unwrap();
+                }
+                assert_eq!(g.hw.ram[MODE], mode::RESULTS);
                 break;
             }
             for _ in 0..800 {
@@ -515,7 +521,7 @@ mod tests {
     fn rush_continues_at_the_lost_fight() {
         let mut g = title();
         tap(&mut g, START);
-        for level in [2, 5] {
+        for (i, level) in [2, 5].into_iter().enumerate() {
             g.hw.begin_stage(level);
             for _ in 0..900 {
                 g.frame_two([0, 0]).unwrap();
@@ -524,6 +530,8 @@ mod tests {
                 }
             }
             assert_eq!(g.hw.ram[LEVEL], level);
+            let digits = SCORE_DIGITS..SCORE_DIGITS + 7;
+            g.hw.ram[digits].copy_from_slice(&[0, 0, 5, 2, 0, 0, 0]);
             g.hw.ram[MODE] = mode::LOST_LIFE;
             g.hw.ram[SUBMODE] = 4;
             for _ in 0..3000 {
@@ -548,6 +556,7 @@ mod tests {
             assert_eq!(g.hw.ram[MODE], mode::PLAY);
             assert_eq!(g.hw.ram[LEVEL], level);
             assert!(g.hw.extra.rush);
+            assert_eq!(g.hw.extra.run.lost_points, 2500 * (i as u32 + 1));
         }
     }
 

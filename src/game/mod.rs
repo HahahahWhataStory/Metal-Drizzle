@@ -28,6 +28,7 @@ mod pickups;
 mod platforms;
 mod player;
 mod robot;
+mod rush;
 mod scenes;
 mod screens;
 mod setup;

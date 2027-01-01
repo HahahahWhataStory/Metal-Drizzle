@@ -548,6 +548,7 @@ pub mod mode {
     pub const TITLE: u8 = 10;
     pub const SUPPLY: u8 = 11;
     pub const ARENA: u8 = 12;
+    pub const RESULTS: u8 = 13;
 }
 
 /// Bits of [`PAD1`] and [`BUTTON_LATCH`].

@@ -45,6 +45,7 @@ impl Hardware {
         if !self.extra.rush {
             return;
         }
+        self.extra.run.add_item(item);
         let shielded = before[2] >= 128;
         for (i, (a, old)) in KEPT.into_iter().zip(before).enumerate() {
             if i < 3 && old >= 128 || i >= 3 && shielded {

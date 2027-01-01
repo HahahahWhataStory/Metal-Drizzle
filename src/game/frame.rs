@@ -88,6 +88,7 @@ impl Machine {
         } else {
             self.start_selected_stage();
             self.hw.apply_cheats();
+            self.hw.time_fight();
             self.hw.ram[FRAME_BUSY] |= 128;
             if !interactive || !self.hw.extra_input() {
                 self.run_step();

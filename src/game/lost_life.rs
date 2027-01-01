@@ -61,6 +61,7 @@ impl Hardware {
     }
     /// Replace everything in the stage with the explosion of the player.
     pub(super) fn explode_player(&mut self) {
+        self.count_death();
         let attacker = usize::from(self.ram[ATTACKER]);
         if attacker != 0 && FLAMES.contains(&self.ram[OBJ_TYPE + attacker]) {
             let (y, above) = self.ram[OBJ_YLO].overflowing_sub(self.ram[CAMERA_YLO]);
@@ -396,11 +397,13 @@ impl Machine {
         h.ram[MODE] = mode::INTRO;
         h.ram[OBJ_TYPE] = 0;
         // The score keeps the last two digits, as far as they were shown.
-        h.ram[SECOND_SCORE..SECOND_SCORE + 6].fill(0);
-        h.ram[SCORE_DIGITS + 2..SCORE_DIGITS + 7].fill(0);
-        if h.ram[SCORE_DIGITS + 1].wrapping_sub(10) >= 128 {
-            h.ram[SCORE_DIGITS + 1] = 0;
-        }
+        h.keep_points(|r| {
+            r[SECOND_SCORE..SECOND_SCORE + 6].fill(0);
+            r[SCORE_DIGITS + 2..SCORE_DIGITS + 7].fill(0);
+            if r[SCORE_DIGITS + 1].wrapping_sub(10) >= 128 {
+                r[SCORE_DIGITS + 1] = 0;
+            }
+        });
         h.leave_through_fade();
     }
 }

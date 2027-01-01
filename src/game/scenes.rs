@@ -597,7 +597,8 @@ impl Hardware {
         self.ram[WAIT] = self.script_byte();
         self.ram[WAIT + 1] = self.script_byte();
     }
-    fn skip_title(&mut self) {
+    /// Leave the scenes before the title, and show its menu.
+    pub(super) fn skip_title(&mut self) {
         let script = self.data.entry(tables::SCENE_SKIP, 0);
         self.put_ptr(SCRIPT_PTR, script);
         self.ram[MUSIC_REQUEST] = 1;
