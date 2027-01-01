@@ -1,6 +1,7 @@
 //! Game controllers, read through what each system offers. All of them report the
 //! same buttons and axes, as on an Xbox controller.
 use crate::bindings::{Device, LABELS, Labels, Source};
+use crate::ram::button::A;
 #[cfg(target_os = "linux")]
 #[path = "controllers/linux.rs"]
 mod backend;
@@ -142,7 +143,8 @@ impl Controllers {
 
     /// Keep a controller in its slot when the other disconnects. With one
     /// controller at match start, the keyboard takes the first seat.
-    pub fn battle_inputs(&mut self, bindings: &crate::bindings::Bindings) -> [u8; 2] {
+    /// If any button will do, those without a use count as A.
+    pub fn battle_inputs(&mut self, bindings: &crate::bindings::Bindings, any: bool) -> [u8; 2] {
         for slot in &mut self.players {
             if !self.open.iter().any(|c| Some(c.id) == *slot) {
                 *slot = None;
@@ -164,10 +166,12 @@ impl Controllers {
             }
         }
         self.players.map(|id| {
-            self.open
-                .iter()
-                .find(|c| Some(c.id) == id)
-                .map_or(0, |c| bindings.pad(c.pad.device, |s| c.down.contains(&s)))
+            let Some(c) = self.open.iter().find(|c| Some(c.id) == id) else {
+                return 0;
+            };
+            let pad = bindings.pad(c.pad.device, |s| c.down.contains(&s));
+            let button = c.down.iter().any(|s| matches!(s, Source::Button(_)));
+            if any && pad == 0 && button { A } else { pad }
         })
     }
     pub fn is_down(&self, device: Device, source: Source) -> bool {
@@ -186,7 +190,7 @@ mod tests {
     use super::*;
     use crate::bindings::Bindings;
 
-    const A: u16 = 0x1000;
+    const BOTTOM: u16 = 0x1000;
     fn reading(id: u32, state: State) -> Reading {
         let pad = Pad::new("Test", LABELS);
         Reading { id, pad, state }
@@ -209,18 +213,23 @@ mod tests {
             c.update(vec![reading(4, buttons(0)), reading(0, buttons(0))]),
             []
         );
-        let held = || vec![reading(4, buttons(A)), reading(0, buttons(0))];
+        let held = || vec![reading(4, buttons(BOTTOM)), reading(0, buttons(0))];
         assert_eq!(c.update(held()), [(Device::Gamepad, Source::Button(0))]);
         assert_eq!(c.update(held()), [], "only once");
         assert_eq!((c.last, pad(&c)), (Some(4), 1));
 
         // Each player has a controller, and keeps it when the other one leaves.
-        assert_eq!(c.battle_inputs(&bindings), [1, 0]);
-        c.update(vec![reading(0, buttons(A))]);
-        assert_eq!(c.battle_inputs(&bindings), [0, 1]);
+        assert_eq!(c.battle_inputs(&bindings, false), [1, 0]);
+        c.update(vec![reading(0, buttons(BOTTOM))]);
+        assert_eq!(c.battle_inputs(&bindings, false), [0, 1]);
         // A single one at the start leaves the first seat to the keyboard.
         c.clear_players();
-        assert_eq!(c.battle_inputs(&bindings), [0, 1]);
+        assert_eq!(c.battle_inputs(&bindings, false), [0, 1]);
+
+        // Y has no use, except where any button will do.
+        c.update(vec![reading(0, buttons(0x8000))]);
+        assert_eq!(c.battle_inputs(&bindings, false), [0, 0]);
+        assert_eq!(c.battle_inputs(&bindings, true), [0, 1]);
 
         // A controller that leaves lets go of everything.
         c.update(Vec::new());

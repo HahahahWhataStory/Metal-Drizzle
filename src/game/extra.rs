@@ -52,6 +52,10 @@ impl Extra {
     pub fn battling(&self) -> bool {
         self.battle.is_some()
     }
+    /// Whether the players of a battle still have to press any button.
+    pub fn getting_ready(&self) -> bool {
+        self.battle.as_ref().is_some_and(Battle::waiting)
+    }
 }
 
 const EQUIPMENT: [(usize, u8, &str); 4] = [
@@ -563,9 +567,13 @@ mod tests {
         }
         println!("The alert takes {alert} frames");
         assert!(alert > 60);
-        for _ in 0..170 {
+        assert!(g.hw.extra.getting_ready());
+        g.frame_two([0, 0]).unwrap();
+        g.frame_two([A, A]).unwrap();
+        for _ in 0..215 {
             g.frame_two([RIGHT, LEFT]).unwrap();
         }
+        assert!(!g.hw.extra.getting_ready());
         assert!(g.hw.extra_scene(256).is_some());
         tap(&mut g, START);
         tap(&mut g, B);

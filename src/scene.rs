@@ -403,6 +403,26 @@ impl Scene {
         }
     }
 
+    /// Draw the quads from this one on larger, around a new place for the origin.
+    pub(crate) fn enlarge(&mut self, first: usize, origin: [i32; 2], scale: i32) {
+        for q in &mut self.quads[first..] {
+            for (axis, origin) in origin.into_iter().enumerate() {
+                q.at[axis] = q.at[axis] * scale as f32 + origin as f32;
+                q.size[axis] *= scale as f32;
+            }
+        }
+    }
+    /// Take the colors out of the quads from this one on. They show cells.
+    pub(crate) fn gray(&mut self, first: usize) {
+        for q in &self.quads[first..] {
+            let cells = q.first as usize..(q.first + q.grid[0] * q.grid[1]) as usize;
+            for color in self.cells[cells].iter_mut().flat_map(|c| &mut c.colors) {
+                let [_, r, g, b] = color.to_be_bytes().map(u32::from);
+                *color = (r * 77 + g * 150 + b * 29) / 256 * 0x010101;
+            }
+        }
+    }
+
     /// Look at world quads through a camera. The positions keep their fractions,
     /// so slow movement and zoom stay smooth in the more detailed picture.
     pub(crate) fn camera(&mut self, hud: usize, top: f32, center: [f32; 2], zoom: f32) {

@@ -38,7 +38,7 @@ Choose **Extra** on the title screen with **Up** or **Down** and **Start**.
 
 - **Boss Rush** runs through all 14 boss encounters. After every second fight, walk to one of two random power-ups to add it to your equipment and continue. Once little is left to equip, the rooms offer an extra life or points.
 - **Mirror Mode** starts the main game with its stages flipped horizontally. 
-- **2P Battle** gives each player one life and three respawns. Use two controllers, or use the keyboard for P1 and one controller for P2. The camera follows both players across a four-screen arena.
+- **2P Battle** gives each player one life and three respawns. Use two controllers, or use the keyboard for P1 and one controller for P2.
 
 Press **Start** to pause or resume a battle. Press **B** while paused to return to Extra. 
 

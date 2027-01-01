@@ -224,9 +224,10 @@ impl App {
         });
         let mut pads = [keyboard, 0];
         let battle = self.game.hw.extra.battling();
+        let any = self.game.hw.extra.getting_ready();
         if let Some(controllers) = self.controllers.as_mut().filter(|_| self.focused) {
             if battle {
-                let [one, two] = controllers.battle_inputs(&self.bindings);
+                let [one, two] = controllers.battle_inputs(&self.bindings, any);
                 pads[0] |= one;
                 pads[1] = two;
             } else {

@@ -1,5 +1,5 @@
 //! Local versus arena. Collision and aim stay in world pixels regardless of zoom.
-use super::robot::Robot;
+use super::{pickups::EQUIPPED, robot::Robot};
 use crate::{
     machine::Hardware,
     ram::{button::*, *},
@@ -380,8 +380,14 @@ pub(super) enum Outcome {
 const VICTORY: u8 = 0x12;
 /// Buttons from the fight do not choose anything on the last screen.
 const MENU_DELAY: u8 = 45;
+/// How long both players are shown in color before the battle starts.
+const READY_TIME: u8 = 45;
 
 pub(super) struct Battle {
+    /// Who pressed a button on the first screen.
+    ready: [bool; 2],
+    /// What is left of the first screen once both are ready.
+    starting: u8,
     players: [Fighter; 2],
     shots: Vec<Shot>,
     drop: Option<([i32; 2], Power)>,
@@ -403,6 +409,8 @@ pub(super) struct Battle {
 impl Battle {
     pub fn new() -> Self {
         Self {
+            ready: [false; 2],
+            starting: READY_TIME,
             players: [
                 Fighter::spawn(0, RESPAWNS + 1),
                 Fighter::spawn(1, RESPAWNS + 1),
@@ -443,6 +451,28 @@ impl Battle {
         exit
     }
 
+    /// Whether the players still have to get ready.
+    pub fn waiting(&self) -> bool {
+        self.starting > 0
+    }
+    /// The first screen. The battle starts when both players pressed a button.
+    fn get_ready(&mut self, pressed: [u8; 2], sound: &mut u8) -> Outcome {
+        if self.ready == [true; 2] {
+            self.starting -= 1;
+            return Outcome::Continue;
+        }
+        if (pressed[0] | pressed[1]) & SELECT != 0 {
+            return Outcome::Quit;
+        }
+        for (ready, pressed) in self.ready.iter_mut().zip(pressed) {
+            if !*ready && pressed & (A | B | START) != 0 {
+                *ready = true;
+                *sound = EQUIPPED;
+            }
+        }
+        Outcome::Continue
+    }
+
     /// The cartridge's seed repeats every 256 frames, so delays drawn from it
     /// settle on one pickup. Mix it with the inputs into a longer sequence.
     fn stir(&mut self, seed: u8, pads: [u8; 2]) {
@@ -468,6 +498,9 @@ impl Battle {
         let pressed: [u8; 2] = std::array::from_fn(|i| pads[i] & !self.held[i]);
         self.held = pads;
         self.stir(seed, pads);
+        if self.waiting() {
+            return self.get_ready(pressed, sound);
+        }
         let command = pressed[0] | pressed[1];
         if self.over {
             return self.choose(pressed, width, movement);
@@ -567,7 +600,7 @@ impl Battle {
                     p.power = Some(power);
                     p.duration = 600;
                     self.drop = None;
-                    *sound = 10;
+                    *sound = EQUIPPED;
                     break;
                 }
             }
@@ -689,8 +722,43 @@ impl Battle {
         s.fill([middle - 76, top], [152, 66], 0x0f);
     }
 
+    /// Two large robots, gray until their players are ready.
+    fn draw_ready(&self, hw: &Hardware, s: &mut Scene, width: u32) {
+        const SIZE: i32 = 4;
+        if self.ready != [true; 2] {
+            let text = "PRESS BUTTON TO READY";
+            let scale = if width as usize >= 16 * (text.len() + 1) {
+                2
+            } else {
+                1
+            };
+            s.centered(24, text, 0x30, scale);
+            s.centered(220, "SELECT EXIT", 0x17, 1);
+        }
+        for (i, p) in self.players.iter().enumerate() {
+            let middle = width as i32 * (2 * i as i32 + 1) / 4;
+            let color = if self.ready[i] { COLORS[i] } else { 0x10 };
+            s.text((middle - 16, 52), ["P1", "P2"][i], color, 2);
+            if self.ready[i] {
+                s.text((middle - 24, 200), "READY!", color, 1);
+            }
+            let first = s.quads.len();
+            p.robot.draw(s, hw, [0, 0], i, false);
+            s.enlarge(first, [middle, 130], SIZE);
+            if !self.ready[i] {
+                s.gray(first);
+            }
+            // The outlines of the robots are black.
+            s.fill([middle - 56, 70], [112, 124], 0x0c);
+        }
+    }
+
     pub fn draw(&self, hw: &Hardware, width: u32) -> Scene {
         let mut s = Scene::plain(width, 0x0f);
+        if self.waiting() {
+            self.draw_ready(hw, &mut s, width);
+            return s;
+        }
         if self.over {
             self.draw_result(&mut s, width);
         } else if self.paused || self.clock <= 60 {
@@ -794,6 +862,7 @@ mod tests {
 
     fn playing() -> Battle {
         let mut b = Battle::new();
+        b.starting = 0;
         b.clock = 160;
         b.held = [0; 2];
         for p in &mut b.players {
@@ -813,6 +882,38 @@ mod tests {
         let outcome = b.tick(pads, 0, &mut 0, 256, |_, _, _| None);
         b.held = [0; 2];
         outcome
+    }
+
+    #[test]
+    fn starts_when_both_are_ready() {
+        for first in 0..2 {
+            let mut b = Battle::new();
+            let mut by = |player: usize, button| {
+                let (mut pads, mut sound) = ([0; 2], 0);
+                pads[player] = button;
+                let outcome = b.tick(pads, 0, &mut sound, 256, |_, _, _| panic!("too early"));
+                assert!(matches!(outcome, Outcome::Continue));
+                (b.ready, sound, b.waiting())
+            };
+            let mut ready = [false; 2];
+            // Buttons held since the menu do not count, and neither do directions.
+            assert_eq!(by(first, A), (ready, 0, true));
+            by(first, 0);
+            assert_eq!(by(first, RIGHT), (ready, 0, true));
+            ready[first] = true;
+            assert_eq!(by(first, B), (ready, EQUIPPED, true));
+            by(first, 0);
+            assert_eq!(by(first, A), (ready, 0, true), "only once");
+            assert_eq!(by(1 - first, START), ([true; 2], EQUIPPED, true));
+            for _ in 1..READY_TIME {
+                assert!(by(0, 0).2);
+            }
+            assert!(!by(0, 0).2);
+            assert_eq!((b.clock, b.paused), (0, false));
+        }
+        let mut b = Battle::new();
+        tick(&mut b);
+        assert!(matches!(press(&mut b, [0, SELECT]), Outcome::Quit));
     }
 
     #[test]
@@ -1025,6 +1126,7 @@ mod tests {
             let hw = &mut game.hw;
             hw.video.width = width;
             let mut b = Battle::new();
+            b.starting = 0;
             let mut random = 1u32;
             let mut pads = [0; 2];
             let (mut frames, mut deaths, mut rough) = (0, 0, 0);
@@ -1041,6 +1143,7 @@ mod tests {
                 deaths += u32::from(lives != b.players.each_ref().map(|p| p.lives));
                 if b.over {
                     b = Battle::new();
+                    b.starting = 0;
                     last = ([256., 240.], [0.; 2], 0.5);
                     continue;
                 }

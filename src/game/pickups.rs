@@ -2,7 +2,7 @@
 use crate::machine::Hardware;
 use crate::ram::*;
 
-const EQUIPPED: u8 = 10;
+pub(super) const EQUIPPED: u8 = 10;
 const COLLECTED: u8 = 11;
 
 /// Collecting equipment also ends a pose that only the old equipment has.
