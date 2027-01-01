@@ -131,6 +131,7 @@ impl Hardware {
     /// Play the scenes before the title again.
     pub(super) fn restart_title(&mut self) {
         let r = &mut self.ram;
+        self.extra = Default::default();
         r[TITLE_CURSOR] = 0;
         r[TITLE_TILT] = 0;
         r[SCREEN_NUMBER] = 2;

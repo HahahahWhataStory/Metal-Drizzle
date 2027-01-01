@@ -62,7 +62,7 @@ struct App {
     /// Keys pressed since the last frame, and whether the keyboard repeated them.
     pressed: Vec<(KeyCode, bool)>,
     /// Buttons held when the menu closes reach the game only once released.
-    held: u8,
+    held: [u8; 2],
     deadline: Instant,
     result: Result<(), String>,
 }
@@ -107,7 +107,7 @@ pub fn run(
         saved,
         down: HashSet::new(),
         pressed: Vec::new(),
-        held: 0,
+        held: [0; 2],
         deadline: Instant::now(),
         result: Ok(()),
     };
@@ -199,7 +199,7 @@ impl App {
             self.pad_in_use = false;
         }
         if self.menu.open {
-            self.held = 255;
+            self.held = [255; 2];
             return Ok(self.use_menu(&keys, &buttons));
         }
         let opens =
@@ -214,18 +214,31 @@ impl App {
             return Ok(true);
         }
         // A short tap can begin and end between two frames.
-        let mut pad = self.bindings.pad(Device::Keyboard, |source| {
+        let keyboard = self.bindings.pad(Device::Keyboard, |source| {
             let on = |key| self.down.contains(key) || keys.iter().any(|k| k.0 == *key);
             matches!(source, Source::Key(key) if on(&key))
         });
-        if let Some(controllers) = self.controllers.as_ref().filter(|_| self.focused) {
-            for device in [Device::Gamepad, Device::Joystick] {
-                let down = |source| controllers.is_down(device, source);
-                pad |= self.bindings.pad(device, down);
+        let mut pads = [keyboard, 0];
+        let battle = self.game.hw.extra.battling();
+        if let Some(controllers) = self.controllers.as_mut().filter(|_| self.focused) {
+            if battle {
+                let [one, two] = controllers.battle_inputs(&self.bindings);
+                pads[0] |= one;
+                pads[1] = two;
+            } else {
+                controllers.clear_players();
+                for device in [Device::Gamepad, Device::Joystick] {
+                    pads[0] |= self
+                        .bindings
+                        .pad(device, |source| controllers.is_down(device, source));
+                }
             }
         }
-        self.held &= pad;
-        self.play(pad & !self.held)?;
+        for (pad, held) in pads.iter_mut().zip(&mut self.held) {
+            *held &= *pad;
+            *pad &= !*held;
+        }
+        self.play(pads)?;
         Ok(true)
     }
     /// Returns false when the player quits.
@@ -309,14 +322,14 @@ impl App {
         *frames -= REPEAT[1];
         Some((menu_input(&self.bindings, *device, *source)?, true))
     }
-    fn play(&mut self, pad: u8) -> Result<(), String> {
+    fn play(&mut self, pads: [u8; 2]) -> Result<(), String> {
         let game = &mut self.game;
         game.hw.wide = self.widescreen;
         game.hw.full_music = self.full_music;
         if let Some(t) = self.trace.as_mut() {
-            t.input(pad, game).map_err(|e| e.to_string())?;
+            t.input(pads, game).map_err(|e| e.to_string())?;
         }
-        if let Err(e) = game.frame(pad) {
+        if let Err(e) = game.frame_two(pads) {
             // Dropping the recorder writes out the frame that failed.
             let saved = self.trace.take().map_or(String::new(), |t| {
                 format!("\nTrace saved to {}", t.path.display())
@@ -397,7 +410,7 @@ impl App {
             };
             self.menu.draw(&self.game.hw, display, &controls, width)
         } else {
-            Scene::game(&self.game.hw, width)
+            Scene::display(&self.game.hw, width)
         };
         screen.show(&scene)
     }

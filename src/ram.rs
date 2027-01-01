@@ -546,6 +546,8 @@ pub mod mode {
     pub const STAGE_CLEAR: u8 = 8;
     pub const PASSWORD: u8 = 9;
     pub const TITLE: u8 = 10;
+    pub const SUPPLY: u8 = 11;
+    pub const ARENA: u8 = 12;
 }
 
 /// Bits of [`PAD1`] and [`BUTTON_LATCH`].

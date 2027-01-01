@@ -206,6 +206,9 @@ impl Arena {
 }
 
 pub struct Data {
+    pub gunner: Sprite,
+    pub pickup: Sprite,
+    pub explosion: Sprite,
     tables: Vec<Box<[u8]>>,
     arena: Box<[u8]>,
     pub stages: Vec<Stage>,
@@ -451,6 +454,9 @@ impl Data {
         }
         let (songs, music) = content.music.compile();
         Ok(Self {
+            gunner: content.sprites[content.objects[0].sprite].clone(),
+            pickup: content.sprites[content.objects[0x24].sprite].clone(),
+            explosion: content.sprites[content.objects[2].sprite].clone(),
             tables: all.into_iter().map(Vec::into_boxed_slice).collect(),
             arena: arena.bytes.into(),
             stages: stages.clone(),

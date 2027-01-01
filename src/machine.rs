@@ -17,6 +17,7 @@ pub struct Hardware {
     pub data: Data,
     pub video: Video,
     pub cheats: Cheats,
+    pub extra: crate::game::Extra,
     /// Whether enemies act on the edges of the widescreen view.
     pub wide: bool,
     /// The last stage column whose enemies were loaded.
@@ -92,6 +93,7 @@ impl Machine {
             data: Data::new(content)?,
             video: Video::new(&content.chr),
             cheats: Cheats::default(),
+            extra: Default::default(),
             wide: false,
             enemies_to: 0,
             terrain: [None; 20],

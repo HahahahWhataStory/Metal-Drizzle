@@ -22,7 +22,7 @@ impl Hardware {
         let level = self.ram[LEVEL] % STAGES;
         (self.ram[MODE] != mode::TITLE).then_some(level)
     }
-    fn begin_stage(&mut self, level: u8) {
+    pub(super) fn begin_stage(&mut self, level: u8) {
         let r = &mut self.ram;
         if r[MODE] == mode::TITLE {
             if r[MODE + 1] == DEMO {
@@ -85,6 +85,8 @@ impl Hardware {
 impl Machine {
     /// Queue a stage. It starts once no interrupted upload is waiting.
     pub fn select_stage(&mut self, level: u8) {
+        self.hw.leave_arena();
+        self.hw.extra.reset_run();
         self.next_stage = Some(level);
     }
     pub(super) fn start_selected_stage(&mut self) {

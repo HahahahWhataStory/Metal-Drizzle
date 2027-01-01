@@ -32,6 +32,16 @@ Keyboard input works out of the box. For controller support, install [SDL 3](htt
 | macOS | Run `brew install sdl3`. |
 | Linux | Install the SDL 3 runtime package that provides `libSDL3.so.0`. |
 
+## Extra
+
+Choose **Extra** on the title screen with **Up** or **Down** and **Start**.
+
+- **Boss Rush** runs through all 14 boss encounters. After every second fight, walk to one of two random power-ups to add it to your equipment and continue. Once little is left to equip, the rooms offer an extra life or points.
+- **Mirror Mode** starts the main game with its stages flipped horizontally. 
+- **2P Battle** gives each player one life and three respawns. Use two controllers, or use the keyboard for P1 and one controller for P2. The camera follows both players across a four-screen arena.
+
+Press **Start** to pause or resume a battle. Press **B** while paused to return to Extra. 
+
 ## F2 settings
 
 Press **F2** to pause and open the menu. Use **Up** and **Down** to move, **X** or **Enter** to select, and **Z** or **Escape** to go back. Press **F2** again to resume.

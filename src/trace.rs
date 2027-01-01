@@ -8,9 +8,9 @@ use std::path::PathBuf;
 
 /// Older traces have digests that only their own builds can match.
 const OLD_MAGIC: &[u8; 4] = b"MDT1";
-const MAGIC: &[u8; 4] = b"MDT3";
+const MAGIC: &[u8; 4] = b"MDT4";
 const NO_STAGE: u8 = 255;
-const RECORD: usize = 7;
+const RECORD: usize = 8;
 /// The part of the stack that is in use.
 const STACK_TOP: usize = STACK + 0xc0;
 /// Marks the widescreen rules, next to the bits of the cheats.
@@ -79,11 +79,11 @@ impl Recorder {
         })
     }
     /// Save the input before the frame runs, so a crash keeps its last frame.
-    pub fn input(&mut self, pad: u8, game: &Machine) -> std::io::Result<()> {
+    pub fn input(&mut self, pads: [u8; 2], game: &Machine) -> std::io::Result<()> {
         let stage = game.next_stage.unwrap_or(NO_STAGE);
         let wide = if game.hw.wide { WIDE } else { 0 };
         self.file
-            .write_all(&[pad, game.hw.cheats.bits() | wide, stage])
+            .write_all(&[pads[0], pads[1], game.hw.cheats.bits() | wide, stage])
     }
     pub fn result(&mut self, game: &Machine) -> std::io::Result<()> {
         self.file.write_all(&digest(&game.hw.ram))?;
@@ -98,13 +98,24 @@ impl Recorder {
 /// Repeat a recorded session and report the first frame that differs.
 pub fn replay(game: &mut Machine, trace: &[u8]) -> Result<String, String> {
     let old = trace.strip_prefix(OLD_MAGIC);
+    let two = trace.strip_prefix(MAGIC);
     let records = old
-        .or(trace.strip_prefix(MAGIC))
+        .or(trace.strip_prefix(b"MDT3"))
+        .or(two)
         .ok_or("Not a trace file")?;
     let mut parted = None;
     let mut frames = 0;
-    for record in records.chunks(RECORD) {
-        let &[pad, cheats, stage, ref expected @ ..] = record else {
+    for record in records.chunks(if two.is_some() { RECORD } else { RECORD - 1 }) {
+        let pad = record[0];
+        let (second, rest) = if two.is_some() {
+            let Some((&p, rest)) = record[1..].split_first() else {
+                break;
+            };
+            (p, rest)
+        } else {
+            (0, &record[1..])
+        };
+        let &[cheats, stage, ref expected @ ..] = rest else {
             break;
         };
         frames += 1;
@@ -120,8 +131,12 @@ pub fn replay(game: &mut Machine, trace: &[u8]) -> Result<String, String> {
                 r[LEVEL], r[MODE], r[SUBMODE]
             )
         };
-        game.frame(pad)
-            .map_err(|e| format!("{e} ({})", place(game)))?;
+        (if two.is_some() {
+            game.frame_two([pad, second])
+        } else {
+            game.frame(pad)
+        })
+        .map_err(|e| format!("{e} ({})", place(game)))?;
         // A session that ended in a crash has no digest for its last frame.
         if old.is_none()
             && parted.is_none()

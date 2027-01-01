@@ -39,6 +39,7 @@ pub struct Renderer {
     bindings: BindGroup,
     background: RenderPipeline,
     sprites: RenderPipeline,
+    faded: RenderPipeline,
     scale: RenderPipeline,
     sampler: Sampler,
     picture: Picture,
@@ -99,7 +100,8 @@ impl Renderer {
                         layout: Option<&PipelineLayout>,
                         format: TextureFormat,
                         quads: &[Option<VertexBufferLayout>],
-                        depth: Option<(CompareFunction, bool)>| {
+                        depth: Option<(CompareFunction, bool)>,
+                        blend: Option<BlendState>| {
             device.create_render_pipeline(&RenderPipelineDescriptor {
                 label: Some(names[1]),
                 layout,
@@ -125,7 +127,10 @@ impl Renderer {
                     module: &shader,
                     entry_point: Some(names[1]),
                     compilation_options: Default::default(),
-                    targets: &[Some(format.into())],
+                    targets: &[Some(ColorTargetState {
+                        blend,
+                        ..format.into()
+                    })],
                 }),
                 multiview_mask: None,
                 cache: None,
@@ -137,27 +142,38 @@ impl Renderer {
             PICTURE,
             &[],
             Some((CompareFunction::Always, false)),
+            None,
         );
+        let quad_layout = [Some(VertexBufferLayout {
+            array_stride: size_of::<Quad>() as u64,
+            step_mode: VertexStepMode::Instance,
+            attributes: &vertex_attr_array![
+                0 => Float32x2, 1 => Float32x2, 2 => Uint32x2, 3 => Uint32x2
+            ],
+        })];
         let sprites = pipeline(
             ["place_quad", "draw_quad"],
             Some(&layout),
             PICTURE,
-            &[Some(VertexBufferLayout {
-                array_stride: size_of::<Quad>() as u64,
-                step_mode: VertexStepMode::Instance,
-                attributes: &vertex_attr_array![
-                    0 => Sint32x2, 1 => Uint32x2, 2 => Uint32x2, 3 => Uint32x2
-                ],
-            })],
+            &quad_layout,
             Some((CompareFunction::Less, true)),
+            None,
         );
-        let scale = pipeline(["cover_window", "scale"], None, output, &[], None);
+        let faded = pipeline(
+            ["place_quad", "draw_faded"],
+            Some(&layout),
+            PICTURE,
+            &quad_layout,
+            Some((CompareFunction::Less, false)),
+            Some(BlendState::ALPHA_BLENDING),
+        );
+        let scale = pipeline(["cover_window", "scale"], None, output, &[], None, None);
         let sampler = device.create_sampler(&SamplerDescriptor {
             mag_filter: FilterMode::Linear,
             min_filter: FilterMode::Linear,
             ..Default::default()
         });
-        let picture = Picture::new(&device, &scale, &sampler, W as u32);
+        let picture = Picture::new(&device, &scale, &sampler, [W as u32, H as u32]);
         Ok(Self {
             device,
             queue,
@@ -170,17 +186,21 @@ impl Renderer {
             bindings,
             background,
             sprites,
+            faded,
             scale,
             sampler,
             picture,
         })
     }
-    /// Draw at the game's own resolution.
-    fn draw(&mut self, scene: &Scene) -> CommandEncoder {
-        let width = scene.view.size[0];
-        if self.picture.texture.width() != width {
-            self.picture = Picture::new(&self.device, &self.scale, &self.sampler, width);
+    /// Draw at the game's own resolution, or at a multiple of it.
+    fn draw(&mut self, scene: &Scene, detail: u32) -> CommandEncoder {
+        let size = scene.view.size.map(|n| n * detail);
+        let texture = &self.picture.texture;
+        if [texture.width(), texture.height()] != size {
+            self.picture = Picture::new(&self.device, &self.scale, &self.sampler, size);
         }
+        let mut view = scene.view;
+        view.detail = [detail as f32; 4];
         let quads: &[u8] = bytemuck::cast_slice(&scene.quads);
         let cells: &[u8] = bytemuck::cast_slice(&scene.cells);
         if let Some(larger) = larger(&self.device, &self.quads, quads) {
@@ -192,7 +212,7 @@ impl Renderer {
             self.bindings = bind(&self.device, &self.layout, buffers);
         }
         self.queue
-            .write_buffer(&self.view, 0, bytemuck::bytes_of(&scene.view));
+            .write_buffer(&self.view, 0, bytemuck::bytes_of(&view));
         self.queue
             .write_buffer(&self.tiles, 0, bytemuck::cast_slice(&scene.tiles));
         self.queue.write_buffer(&self.quads, 0, quads);
@@ -218,6 +238,11 @@ impl Renderer {
             pass.set_pipeline(&self.sprites);
             pass.set_vertex_buffer(0, self.quads.slice(..));
             pass.draw(0..4, 0..scene.quads.len() as u32);
+            // From back to front, so that each one blends with those behind it.
+            pass.set_pipeline(&self.faded);
+            for (i, _) in scene.quads.iter().enumerate().rev().filter(|q| q.1.faded()) {
+                pass.draw(0..4, i as u32..i as u32 + 1);
+            }
         }
         drop(pass);
         encoder
@@ -239,6 +264,19 @@ impl Renderer {
         pass.set_bind_group(0, &self.picture.bindings, &[]);
         pass.draw(0..3, 0..1);
     }
+}
+
+/// How much larger than the game's picture to draw a scene for a window. Two
+/// samples for each pixel smooth a zoomed scene, up to a size that any GPU can fill.
+fn detail(scene: &Scene, window: [u32; 2], limit: u32) -> u32 {
+    if !scene.zoomed {
+        return 1;
+    }
+    let [w, h] = scene.view.size;
+    let scale = (window[0] as f32 / w as f32).min(window[1] as f32 / h as f32);
+    let most = (limit / w.max(h)).max(1);
+    let wanted = (2. * scale).ceil().min(scale.ceil().max(8.));
+    (wanted as u32).clamp(1, most)
 }
 
 /// The buffers of a scene, in the order of the shader.
@@ -279,13 +317,13 @@ fn attachment(view: &TextureView) -> RenderPassColorAttachment<'_> {
 }
 
 impl Picture {
-    fn new(device: &Device, scale: &RenderPipeline, sampler: &Sampler, width: u32) -> Self {
+    fn new(device: &Device, scale: &RenderPipeline, sampler: &Sampler, size: [u32; 2]) -> Self {
         let texture = |format, usage| {
             device.create_texture(&TextureDescriptor {
                 label: None,
                 size: Extent3d {
-                    width,
-                    height: H as u32,
+                    width: size[0],
+                    height: size[1],
                     depth_or_array_layers: 1,
                 },
                 mip_level_count: 1,
@@ -408,8 +446,9 @@ impl Screen {
             }
         };
         let view = frame.texture.create_view(&Default::default());
-        let mut encoder = self.renderer.draw(scene);
         let size = [self.config.width, self.config.height];
+        let limit = self.renderer.device.limits().max_texture_dimension_2d;
+        let mut encoder = self.renderer.draw(scene, detail(scene, size, limit));
         self.renderer.scale_to(&mut encoder, &view, size);
         self.renderer.queue.submit([encoder.finish()]);
         self.renderer.queue.present(frame);
@@ -443,7 +482,7 @@ mod tests {
         }
         /// Draw a scene and read it back.
         pub fn read(&mut self, scene: &Scene) -> Vec<u32> {
-            let mut encoder = self.draw(scene);
+            let mut encoder = self.draw(scene, 1);
             let width = scene.view.size[0];
             let row = (width * 4).next_multiple_of(COPY_BYTES_PER_ROW_ALIGNMENT);
             let buffer = self.device.create_buffer(&BufferDescriptor {
@@ -472,6 +511,24 @@ mod tests {
                 .flat_map(|r| r[..width as usize * 4].as_chunks::<4>().0)
                 .map(|p| u32::from_be_bytes([0, p[0], p[1], p[2]]))
                 .collect()
+        }
+    }
+
+    #[test]
+    fn only_zoomed_scenes_get_more_detail() {
+        let mut scene = Scene::plain(256, 0);
+        assert_eq!(detail(&scene, [1536, 1440], 16384), 1);
+        scene.zoomed = true;
+        for (window, limit, expected) in [
+            ([256, 240], 16384, 2),
+            ([768, 720], 16384, 6),
+            ([1536, 1440], 16384, 8),
+            ([3840, 2160], 16384, 9),
+            ([1536, 1440], 2048, 8),
+            ([3840, 2160], 2048, 8),
+            ([1, 1], 16384, 1),
+        ] {
+            assert_eq!(detail(&scene, window, limit), expected, "{window:?}");
         }
     }
 

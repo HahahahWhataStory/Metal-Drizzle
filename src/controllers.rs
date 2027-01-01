@@ -270,6 +270,7 @@ pub struct Controllers {
     wait: u32,
     /// The one used last.
     last: u32,
+    players: [Option<u32>; 2],
 }
 impl Controllers {
     pub fn start() -> Result<Self, String> {
@@ -299,6 +300,7 @@ impl Controllers {
             refused: Vec::new(),
             wait: 0,
             last: 0,
+            players: [None; 2],
         })
     }
     /// Read all controllers. Returns what was just pressed.
@@ -350,6 +352,40 @@ impl Controllers {
                 None => self.refused.push(id),
             }
         }
+    }
+    pub fn clear_players(&mut self) {
+        self.players = [None; 2];
+    }
+
+    /// Keep a controller in its slot when the other disconnects. With one
+    /// controller at match start, the keyboard takes the first seat.
+    pub fn battle_inputs(&mut self, bindings: &crate::bindings::Bindings) -> [u8; 2] {
+        for slot in &mut self.players {
+            if !self.open.iter().any(|c| Some(c.id) == *slot) {
+                *slot = None;
+            }
+        }
+        for c in &self.open {
+            if self.players.contains(&Some(c.id)) {
+                continue;
+            }
+            let i = if self.open.len() == 1 {
+                1
+            } else if self.players[0].is_none() {
+                0
+            } else {
+                1
+            };
+            if self.players[i].is_none() {
+                self.players[i] = Some(c.id);
+            }
+        }
+        self.players.map(|id| {
+            self.open
+                .iter()
+                .find(|c| Some(c.id) == id)
+                .map_or(0, |c| bindings.pad(c.pad.device, |s| c.down.contains(&s)))
+        })
     }
     pub fn is_down(&self, device: Device, source: Source) -> bool {
         let mut same = self.open.iter().filter(|c| c.pad.device == device);
@@ -467,6 +503,14 @@ mod tests {
         assert_eq!(c.poll(), [], "only once");
         assert_eq!(c.last, gamepad);
         assert_eq!(pad(&c, Device::Gamepad), 1);
+        if first == 0 {
+            set(&c, steam, "Button", 0, true);
+            c.poll();
+            assert_eq!(c.battle_inputs(&bindings), [1, 1]);
+            set(&c, steam, "Button", 0, false);
+            c.poll();
+            assert_eq!(c.battle_inputs(&bindings), [1, 0]);
+        }
         // Diagonals, and a little slack before a direction ends.
         set(&c, gamepad, "Axis", 0, -23000i16);
         set(&c, gamepad, "Axis", 1, 23000i16);

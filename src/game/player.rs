@@ -147,17 +147,7 @@ impl Machine {
         if self.hw.ram[PATH_ACTIVE] >= 128 {
             self.follow_stage_path();
         }
-        self.hw.walk();
-        if self.hw.ram[JUMP_TIME] == 0 {
-            self.hw.check_support();
-        }
-        self.hw.apply_gravity();
-        self.hw.move_vertically();
-        let dx = self.hw.ram[VELOCITY_X] as i8;
-        if dx != 0 {
-            self.hw.check_wall(dx > 0);
-        }
-        self.hw.check_landing();
+        self.hw.move_player();
         self.player_contacts();
         if let Some(column) = self.hw.ride_platform() {
             self.hw.request_column(column);
@@ -181,10 +171,7 @@ impl Machine {
         }
         self.hw.advance_jump();
         self.refresh_objects();
-        let r = &mut self.hw.ram;
-        if r[OBJ_ACTIVE] >= 128 && r[ANIMATING] >= 128 && r[GAME_TICK] & r[ANIMATION_MASK] == 0 {
-            r[OBJ_FRAME] = r[OBJ_FRAME].wrapping_add(1) & 7;
-        }
+        self.hw.advance_player_frame();
         if self.start_pressed() {
             let r = &mut self.hw.ram;
             r.copy_within(MODE..=SUBMODE, SAVED_MODE);
@@ -223,7 +210,26 @@ impl Hardware {
         self.check_wall(right);
         self.track_camera(right)
     }
-    fn animate_player(&mut self) {
+    pub(super) fn move_player(&mut self) {
+        self.walk();
+        if self.ram[JUMP_TIME] == 0 {
+            self.check_support();
+        }
+        self.apply_gravity();
+        self.move_vertically();
+        let dx = self.ram[VELOCITY_X] as i8;
+        if dx != 0 {
+            self.check_wall(dx > 0);
+        }
+        self.check_landing();
+    }
+    pub(super) fn advance_player_frame(&mut self) {
+        let r = &mut self.ram;
+        if r[OBJ_ACTIVE] >= 128 && r[ANIMATING] >= 128 && r[GAME_TICK] & r[ANIMATION_MASK] == 0 {
+            r[OBJ_FRAME] = r[OBJ_FRAME].wrapping_add(1) & 7;
+        }
+    }
+    pub(super) fn animate_player(&mut self) {
         if self.ram[FLIPPING_GRAVITY] >= 128 {
             return self.flip_player();
         }

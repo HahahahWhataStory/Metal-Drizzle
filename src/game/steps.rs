@@ -73,6 +73,9 @@ impl Machine {
             (mode::BOSS_DEFEAT, 9) => h.fail_escape(),
 
             // The last stages and the paths use steps of their own.
+            (mode::STAGE_CLEAR, 2 | 5 | 0x10) if h.extra.rush => h.enter_supply(),
+            (mode::SUPPLY, 0) => h.supply_frame(),
+            (mode::ARENA, 0) => h.enter_arena(),
             (mode::STAGE_CLEAR, 0 | 3 | 0x0e) => self.play_cleared(Clearing::Explode),
             (mode::STAGE_CLEAR, 1 | 4 | 0x0f) => self.play_cleared(Clearing::Settle),
             (mode::STAGE_CLEAR, 2) => self.play_cleared(Clearing::ShowBonus),
@@ -90,6 +93,7 @@ impl Machine {
             (mode::STAGE_CLEAR, 0x0c) => self.wait_on_score(),
             (mode::STAGE_CLEAR, 0x0d) => self.leave_bonus(),
             (mode::STAGE_CLEAR, 0x10) => self.play_cleared(Clearing::Continue),
+            (mode::STAGE_CLEAR, 0x11) if h.extra.rush => self.restart = true,
             (mode::STAGE_CLEAR, 0x11) => h.finish_ending(),
             (mode::STAGE_CLEAR, 0x12) => {
                 if h.wait_for_next_step() {

@@ -11,6 +11,7 @@ use crate::{
 
 /// Frames that the player and the attacker flash after the hit.
 const FLASH_TIME: u8 = 32;
+pub(super) const ARMOR_BLINK: u8 = 180;
 /// The digit zero at the start of a number is not shown.
 pub(super) const BLANK: u8 = 0xf2;
 /// Kinds of flames, which are placed on the screen and not in the stage.
@@ -247,7 +248,7 @@ impl Machine {
             let r = &mut self.hw.ram;
             r[HEALTH] = 0;
             r[OBJ_TYPE] = 0;
-            r[BLINK_TIME] = 180;
+            r[BLINK_TIME] = ARMOR_BLINK;
             r.copy_within(SAVED_MODE..SAVED_SUBMODE + 1, MODE);
             r[SLOT_ZERO_MASK] = 128;
             self.hw.defeat_attacker();
@@ -388,6 +389,10 @@ impl Machine {
             return h.restart_title();
         }
         h.ram[LIVES] = 2;
+        // The game-over backdrop uses the preceding stage. Retry the fight itself.
+        if h.extra.rush {
+            h.ram[LEVEL] += 1;
+        }
         h.ram[MODE] = mode::INTRO;
         h.ram[OBJ_TYPE] = 0;
         // The score keeps the last two digits, as far as they were shown.

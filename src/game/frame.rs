@@ -22,7 +22,7 @@ impl Hardware {
         }
         self.ram[QUEUE_READ] = self.ram[QUEUE_READ].wrapping_add(1);
     }
-    fn advance_random(&mut self) {
+    pub(super) fn advance_random(&mut self) {
         let seed = &mut self.ram[RANDOM_SEED];
         *seed = seed.wrapping_mul(5).wrapping_add(1);
     }
@@ -36,6 +36,7 @@ impl Machine {
         for (addr, v) in [(0x4017, 0xc0), (0x4015, 15), (0x4010, 0)] {
             self.hw.write(addr, v)
         }
+        self.hw.extra = Default::default();
         self.hw.clear_ram();
         for (place, value) in [
             (TITLE_PALETTE_DELAY, 120),
@@ -63,11 +64,23 @@ impl Machine {
     }
     // Controls are sampled at the end. Game logic consumes the previous frame.
     pub fn frame(&mut self, pad: u8) -> Result<(), String> {
+        self.advance([pad, 0], false)
+    }
+    pub fn frame_two(&mut self, pads: [u8; 2]) -> Result<(), String> {
+        self.advance(pads, true)
+    }
+
+    // Only the interactive renderer shows Extra. Headless cartridge replays
+    // have the original two title choices.
+    fn advance(&mut self, pads: [u8; 2], interactive: bool) -> Result<(), String> {
         self.present();
         if self.hw.ram[SKIP_AUDIO] < 128 {
             self.hw.sound_frame()?;
         }
         self.hw.advance_random();
+        if self.hw.battle_frame(pads) {
+            return Ok(());
+        }
         if let Some(pause) = self.pending.take() {
             // The console counts the picture it waited for, and then this one.
             self.hw.count_frame();
@@ -76,7 +89,9 @@ impl Machine {
             self.start_selected_stage();
             self.hw.apply_cheats();
             self.hw.ram[FRAME_BUSY] |= 128;
-            self.run_step();
+            if !interactive || !self.hw.extra_input() {
+                self.run_step();
+            }
         }
         if let Some(error) = self.failure.take() {
             return Err(error);
@@ -91,7 +106,7 @@ impl Machine {
         if self.hw.ram[SKIP_SPRITE_BUILD] < 128 {
             self.build_sprite_lists()?
         }
-        self.hw.ram[PAD1] = pad;
+        self.hw.ram[PAD1] = self.hw.screen_input(pads[0]);
         self.hw.ram[PAD2] = 0;
         self.hw.ram[FRAME_BUSY] = 0;
         self.hw.ram[SKIP_VIDEO] = 0;

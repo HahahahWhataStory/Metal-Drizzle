@@ -82,6 +82,7 @@ pub struct Column {
     pub number: u8,
 }
 
+#[derive(Clone)]
 pub struct Video {
     pub(crate) chr: Box<[u8]>,
     pub banks: [u8; 6],

@@ -37,7 +37,22 @@ fn destroy_enemies(r: &mut [u8]) {
 }
 
 impl Hardware {
+    /// Equipment replaces the previous one, except that a boss rush collects it.
     pub(super) fn use_pickup(&mut self, item: u8) {
+        const KEPT: [usize; 5] = [WEAPON, GRAVITY_ATTACK, SHIELD, OBJ_XHI + 1, OBJ_ACTIVE + 1];
+        let before = KEPT.map(|a| self.ram[a]);
+        self.replace_pickup(item);
+        if !self.extra.rush {
+            return;
+        }
+        let shielded = before[2] >= 128;
+        for (i, (a, old)) in KEPT.into_iter().zip(before).enumerate() {
+            if i < 3 && old >= 128 || i >= 3 && shielded {
+                self.ram[a] = old;
+            }
+        }
+    }
+    fn replace_pickup(&mut self, item: u8) {
         let r = &mut self.ram;
         match item {
             0x00 => {

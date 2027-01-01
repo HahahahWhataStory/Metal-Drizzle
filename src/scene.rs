@@ -24,6 +24,8 @@ const BEHIND: u32 = 1 << 30;
 const SOLID: u32 = 1;
 /// Limited to the area that the game uses for sprites.
 const SPRITE: u32 = 2;
+/// See-through, with the opacity in the next byte.
+const FADED: u32 = 4;
 
 /// Matches `View` in the shader.
 #[repr(C)]
@@ -36,19 +38,26 @@ pub struct View {
     background: [i32; 2],
     sprites: [i32; 2],
     palette: [u32; 16],
+    /// Pixels of the picture for each pixel of the game, and padding.
+    pub detail: [f32; 4],
 }
 /// A rectangle with a grid of cells: a whole metasprite, or a line of text.
 /// Matches the instance attributes in the shader.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct Quad {
-    at: [i32; 2],
-    size: [u32; 2],
+    at: [f32; 2],
+    size: [f32; 2],
     /// Width and height in cells.
     grid: [u32; 2],
     /// The first cell, or the color of a solid quad.
     first: u32,
     flags: u32,
+}
+impl Quad {
+    pub fn faded(&self) -> bool {
+        self.flags & FADED != 0
+    }
 }
 /// An 8 by 8 pixel part of a quad.
 #[repr(C)]
@@ -80,6 +89,8 @@ pub struct Scene {
     pub quads: Vec<Quad>,
     /// What the quads show.
     pub cells: Vec<Cell>,
+    /// A zoomed picture needs more pixels than the console had.
+    pub zoomed: bool,
 }
 
 impl Scene {
@@ -94,12 +105,318 @@ impl Scene {
                 background: [0; 2],
                 sprites: [0, width as i32],
                 palette,
+                detail: [1.; 4],
             },
             tiles: vec![BLANK; COLUMNS * ROWS],
             quads: Vec::new(),
             cells: Vec::new(),
+            zoomed: false,
         }
     }
+    /// The window can overlay the extra title choices and run standalone rooms.
+    pub fn display(hw: &Hardware, width: u32) -> Self {
+        if let Some(s) = hw.extra_scene(width) {
+            return s;
+        }
+        let mut scene = Self::game(hw, width);
+        if hw.mirrored() {
+            scene.reflect(hw);
+        }
+        let original = scene.quads.len();
+        hw.title_options(&mut scene, width);
+        scene.quads.rotate_left(original);
+        scene
+    }
+
+    /// Reflect tile columns, including the partly visible outer ones. HUD
+    /// digits are separate trailing quads and stay in their normal positions.
+    fn reflect(&mut self, hw: &Hardware) {
+        let width = self.view.size[0];
+        let span = width + self.view.fine[0];
+        let columns = span.div_ceil(8) as usize;
+        self.view.fine[0] = (8 - span % 8) % 8;
+        for row in self.tiles.chunks_mut(COLUMNS) {
+            row[..columns].reverse();
+            for tile in &mut row[..columns] {
+                *tile ^= FLIP_X;
+            }
+        }
+        let flip = |[a, b]: [i32; 2]| [width as i32 - b, width as i32 - a];
+        self.view.background = flip(self.view.background);
+        self.view.sprites = flip(self.view.sprites);
+        let video = &hw.video;
+        let hud = if video.sprites.list == video.oam && video.ctrl & 32 != 0 {
+            video.sprites.hud.len()
+        } else {
+            0
+        };
+        let count = self.quads.len().saturating_sub(hud);
+        for q in &mut self.quads[..count] {
+            q.at[0] = width as f32 - q.at[0] - q.size[0];
+            let first = q.first as usize;
+            let cells = &mut self.cells[first..first + (q.grid[0] * q.grid[1]) as usize];
+            for row in cells.chunks_mut(q.grid[0] as usize) {
+                row.reverse();
+                for cell in row {
+                    cell.tile ^= FLIP_X;
+                }
+            }
+        }
+    }
+
+    /// Draw a full pose in a single quad so camera zoom never separates its cells.
+    pub(crate) fn explosion(&mut self, hw: &Hardware, at: [i32; 2], mut picture: u8) {
+        use crate::tables::{EXPLOSION_PARTS, EXPLOSION_TILES, PLAYER_COLORS};
+        let sprite = &hw.data.explosion;
+        for part in 0..5 {
+            let count = hw.table(EXPLOSION_PARTS, part);
+            if picture >= count {
+                picture -= count;
+                continue;
+            }
+            let pose = &sprite.poses[part as usize];
+            let Some(grid) = pose
+                .frames
+                .get(picture as usize)
+                .and_then(|f| f.grid)
+                .and_then(|i| sprite.grids.get(i))
+            else {
+                return;
+            };
+            let banks = [
+                0,
+                0xa3,
+                hw.table(EXPLOSION_PARTS, part + 5),
+                hw.table(EXPLOSION_TILES, part),
+            ];
+            let colors = [10, 9, 8].map(|i| RGB[usize::from(hw.table(PLAYER_COLORS, i) & 63)]);
+            let [w, h] = pose.size.map(usize::from);
+            if w == 0 || h == 0 {
+                return;
+            }
+            for y in 0..2 * h {
+                for x in 0..w {
+                    let id = grid.get(y / 2 * w + x).copied().unwrap_or(0);
+                    let bank = banks[usize::from(id >> 6)];
+                    let tile = u32::from(bank) * 64 + u32::from(id & 62) + (y % 2) as u32;
+                    self.cells.push(if id == 0 {
+                        Cell::EMPTY
+                    } else {
+                        Cell::new(tile, 0, colors)
+                    });
+                }
+            }
+            self.quad(
+                [at[0] - 4 * w as i32, at[1] - 8 * h as i32],
+                [w, h * 2],
+                1,
+                0,
+            );
+            return;
+        }
+    }
+
+    fn player_colors(hw: &Hardware, player: usize, palette: u8) -> [u32; 3] {
+        let start = if palette == 1 { 0 } else { 4 };
+        [2, 1, 0].map(|i| {
+            let color = hw.table(crate::tables::PLAYER_COLORS, start + i) & 63;
+            let color = match (player, palette, color) {
+                (1, 0, 0x26) => 0x21,
+                (1, 0, 0x15) => 0x11,
+                _ => color,
+            };
+            RGB[usize::from(color)]
+        })
+    }
+
+    pub(crate) fn pickup(&mut self, hw: &Hardware, at: [i32; 2], item: u8) {
+        let sprite = &hw.data.pickup;
+        let pose = sprite.poses[usize::from(item >> 3)];
+        let frame = pose.frames[usize::from(item & 7)];
+        let Some(grid) = frame.grid.and_then(|id| sprite.grids.get(id)) else {
+            return;
+        };
+        let [w, h] = pose.size.map(usize::from);
+        if w == 0 || h == 0 {
+            return;
+        }
+        for y in 0..2 * h {
+            for x in 0..w {
+                let id = grid.get(y / 2 * w + x).copied().unwrap_or(0);
+                let palette = if id & 1 == 0 {
+                    sprite.attributes & 3
+                } else {
+                    sprite.palette & 3
+                };
+                let colors = hw.data.own_colors(0x24, palette).map_or_else(
+                    || Self::player_colors(hw, 0, palette),
+                    |colors| colors.map(|c| RGB[usize::from(c & 63)]),
+                );
+                let tile = u32::from(frame.bank) * 64 + u32::from(id & 62) + (y % 2) as u32;
+                self.cells.push(if id == 0 {
+                    Cell::EMPTY
+                } else {
+                    Cell::new(tile, 0, colors)
+                });
+            }
+        }
+        self.quad(
+            [at[0] - 4 * w as i32, at[1] - 8 * h as i32],
+            [w, h * 2],
+            1,
+            0,
+        );
+    }
+
+    pub(crate) fn gunner(
+        &mut self,
+        hw: &Hardware,
+        at: [i32; 2],
+        r: &[u8; RAM_SIZE],
+        player: usize,
+        lit: bool,
+    ) {
+        let flags = r[OBJ_RENDER_FLAGS];
+        let left = flags & 64 != 0;
+        let inverted = flags & 128 != 0;
+        let sprite = &hw.data.gunner;
+        let pose = sprite.poses[usize::from(r[OBJ_POSE])];
+        let frame = pose.frames[usize::from(r[OBJ_FRAME])];
+        let Some(grid) = frame.grid.and_then(|id| sprite.grids.get(id)) else {
+            return;
+        };
+        let [w, h] = pose.size.map(usize::from);
+        if w == 0 || h == 0 {
+            return;
+        }
+        for row in 0..h * 2 {
+            let y = if inverted { 2 * h - 1 - row } else { row };
+            for col in 0..w {
+                let x = if left { w - 1 - col } else { col };
+                let id = grid.get(y / 2 * w + x).copied().unwrap_or(0);
+                let tile = u32::from(frame.bank) * 64 + u32::from(id & 62) + (y % 2) as u32;
+                let palette = if lit {
+                    1
+                } else if id & 1 == 0 {
+                    sprite.attributes & 3
+                } else {
+                    sprite.palette & 3
+                };
+                self.cells.push(if id == 0 {
+                    Cell::EMPTY
+                } else {
+                    Cell::new(tile, flags, Self::player_colors(hw, player, palette))
+                });
+            }
+        }
+        self.quad(
+            [
+                at[0] - 16 + i32::from(pose.offset[0]),
+                at[1] - 16
+                    + if inverted {
+                        0
+                    } else {
+                        i32::from(pose.offset[1])
+                    },
+            ],
+            [w, h * 2],
+            1,
+            0,
+        );
+        if r[SHIELD] != 0 && r[OBJ_ACTIVE + 1] != 0 {
+            let x = at[0] - 16 + i32::from(r[OBJ_XLO + 1]) - i32::from(r[OBJ_XLO]);
+            let y = at[1] - 16 + i32::from(r[OBJ_YLO + 1]) - i32::from(r[OBJ_YLO]);
+            let flags = r[OBJ_RENDER_FLAGS + 1];
+            if r[OBJ_POSE + 1] != 0 {
+                self.weapon(hw, [x, y], 0x1d, flags & 128);
+                self.weapon(hw, [x + 8, y], 0x1f, flags & 128);
+                self.weapon(hw, [x + 16, y], 0x1d, flags | 64);
+            } else {
+                self.weapon(hw, [x, y], 0x1b, flags & 64);
+                self.weapon(hw, [x, y + 16], 0x1b, flags | 128);
+            }
+        }
+    }
+
+    pub(crate) fn weapon(&mut self, hw: &Hardware, at: [i32; 2], id: u8, flags: u8) {
+        let colors = Self::player_colors(hw, 0, 1);
+        let bank = if id < 64 {
+            0x81
+        } else {
+            hw.data.gunner.poses[7].frames[2].bank
+        };
+        for half in 0..2 {
+            let tile = u32::from(bank) * 64 + u32::from(id & 62) + (half ^ u32::from(flags >> 7));
+            self.cells.push(Cell::new(tile, flags, colors));
+        }
+        self.quad(at, [1, 2], 1, 0);
+    }
+
+    /// Reassemble Stage 1-1 blocks in 16-pixel quarters. Like the stage
+    /// loader, use the stationary bank for structures and scroll the other one.
+    pub(crate) fn stage_one(
+        &mut self,
+        hw: &Hardware,
+        size: [usize; 2],
+        top: i32,
+        scroll: u8,
+        block: impl Fn(i32, i32) -> usize,
+    ) {
+        let stage = hw.data.stage(0);
+        let blocks = &hw.data.block_sets[stage.block_set];
+        let banks = [
+            hw.table(crate::tables::STAGE_TILES, 0) & !1,
+            0x80 | (scroll & 0x3e),
+        ];
+        // The game uploads its palette buffer in reverse order.
+        let colors: [[_; 3]; 4] = std::array::from_fn(|i| {
+            [2, 1, 0].map(|j| RGB[usize::from(stage.palettes[3 - i][j] & 63)])
+        });
+        self.view.palette[0] = RGB[usize::from(stage.palettes[0][3] & 63)];
+        let grid = size.map(|n| n.div_ceil(8));
+        for y in 0..grid[1] {
+            for x in 0..grid[0] {
+                let id = block((x / 2 * 16) as i32, (y / 2 * 16) as i32);
+                // Open spans alternate with the striped support columns.
+                let id = if id == 9 && x / 4 % 3 == 2 { 10 } else { id };
+                let Some(b) = blocks.get(id) else {
+                    self.cells.push(Cell::EMPTY);
+                    continue;
+                };
+                // The spine is centered halfway between two block boundaries.
+                let col = if id == 15 { (x + 2) % 4 } else { x % 4 };
+                let tile = b.tiles[(y % 4) * 4 + col];
+                let bank = banks[usize::from(tile / 128)];
+                let tile = u32::from(bank) * 64 + u32::from(tile % 128);
+                let palette = (b.palettes >> ((y & 2) * 2 + (col & 2))) & 3;
+                self.cells
+                    .push(Cell::new(tile, 0, colors[usize::from(palette)]));
+            }
+        }
+        self.quad([0, top], grid, 1, 0);
+    }
+
+    /// Let what is behind the quads from this one on show through.
+    pub(crate) fn fade(&mut self, first: usize, opacity: f32) {
+        for q in &mut self.quads[first..] {
+            q.flags |= FADED | ((opacity.clamp(0., 1.) * 255.) as u32) << 8;
+        }
+    }
+
+    /// Look at world quads through a camera. The positions keep their fractions,
+    /// so slow movement and zoom stay smooth in the more detailed picture.
+    pub(crate) fn camera(&mut self, hud: usize, top: f32, center: [f32; 2], zoom: f32) {
+        self.zoomed = true;
+        for q in &mut self.quads[hud..] {
+            for (axis, focus) in center.iter().enumerate() {
+                let top = if axis == 1 { top } else { 0. };
+                let middle = (self.view.size[axis] as f32 + top) * 0.5;
+                q.at[axis] = (q.at[axis] - focus) * zoom + middle;
+                q.size[axis] *= zoom;
+            }
+        }
+    }
+
     /// The game's picture. If the width allows, stages continue on both sides.
     /// Other screens stay in the middle.
     pub fn game(hw: &Hardware, width: u32) -> Self {
@@ -217,8 +534,8 @@ impl Scene {
             for i in 0..quad.grid[0] * quad.grid[1] {
                 let (x, y) = (i % quad.grid[0], i / quad.grid[0]);
                 quads.push(Quad {
-                    at: [quad.at[0] + 8 * x as i32, quad.at[1] + 8 * y as i32],
-                    size: [8; 2],
+                    at: [quad.at[0] + 8. * x as f32, quad.at[1] + 8. * y as f32],
+                    size: [8.; 2],
                     grid: [1; 2],
                     first: quad.first + i,
                     ..*quad
@@ -230,13 +547,14 @@ impl Scene {
             tiles: self.tiles.clone(),
             quads,
             cells: self.cells.clone(),
+            zoomed: self.zoomed,
         }
     }
     /// Show the cells that were added last.
     fn quad(&mut self, at: [i32; 2], grid: [usize; 2], scale: u32, flags: u32) {
-        let size = grid.map(|n| n as u32 * 8 * scale);
+        let size = grid.map(|n| (n as u32 * 8 * scale) as f32);
         self.quads.push(Quad {
-            at,
+            at: at.map(|n| n as f32),
             size,
             grid: grid.map(|n| n as u32),
             first: (self.cells.len() - grid[0] * grid[1]) as u32,
@@ -258,8 +576,8 @@ impl Scene {
     }
     pub fn fill(&mut self, at: [i32; 2], size: [u32; 2], color: u8) {
         self.quads.push(Quad {
-            at,
-            size,
+            at: at.map(|n| n as f32),
+            size: size.map(|n| n as f32),
             grid: [1; 2],
             first: RGB[usize::from(color)],
             flags: SOLID,

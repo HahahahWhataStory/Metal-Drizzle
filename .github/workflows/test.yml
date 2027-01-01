@@ -80,8 +80,8 @@ jobs:
           cargo +stable build --release --locked --bin metal-drizzle --target x86_64-apple-darwin
           mkdir dist universal
           lipo -create target/release/metal-drizzle target/x86_64-apple-darwin/release/metal-drizzle -output universal/metal-drizzle
-          lipo -verify_arch arm64 universal/metal-drizzle
-          lipo -verify_arch x86_64 universal/metal-drizzle
+          lipo universal/metal-drizzle -verify_arch arm64
+          lipo universal/metal-drizzle -verify_arch x86_64
           codesign --force --sign - universal/metal-drizzle
           tar -czf dist/metal-drizzle-${{ matrix.platform }}.tar.gz -C universal metal-drizzle
 
