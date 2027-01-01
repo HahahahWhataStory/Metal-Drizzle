@@ -31,7 +31,7 @@ pub const SEQUENCE_PTR: usize = 0x28;
 pub const TILE_LIST_PTR: usize = 0x2a;
 /// Attributes of a sprite, or where an upload goes.
 pub const ATTRIBUTE_PTR: usize = 0x2c;
-/// How the background moves, one of `backdrop` in `play::video`.
+/// How the background moves, one of `backdrop` in `game::video`.
 pub const BACKDROP: usize = 0x2e;
 
 // Main loop and input
@@ -533,7 +533,7 @@ pub const fn short(base: usize, index: u8) -> usize {
     (base + index as usize) % 256
 }
 
-/// Values of [`MODE`]. `play::steps` has the steps of each.
+/// Values of [`MODE`]. `game::steps` has the steps of each.
 #[allow(dead_code)]
 pub mod mode {
     pub const PLAY: u8 = 0;

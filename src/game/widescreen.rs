@@ -383,7 +383,7 @@ impl Machine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{data::STAGES, play::cheats::Cheat, reference::pad};
+    use crate::{data::STAGES, game::Cheat, reference::pad};
 
     fn games<const N: usize>() -> [Machine; N] {
         let rom = std::fs::read("../Metal Storm (USA).nes").unwrap();

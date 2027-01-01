@@ -4,11 +4,8 @@
 use crate::{
     bindings::{Bindings, Control, Device, LABELS},
     controllers::Pad,
+    game::{Cheat, Cheats, STAGES},
     machine::Hardware,
-    play::{
-        cheats::{Cheat, Cheats},
-        stage_select::STAGES,
-    },
     scene::Scene,
     settings::Display,
     video::{GLYPHS, W},

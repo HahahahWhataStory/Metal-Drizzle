@@ -2,8 +2,8 @@
 //! Nothing here holds pixels. The game and the port menu both end up as a scene.
 use crate::ram::*;
 use crate::{
+    game::view_left,
     machine::Hardware,
-    play::widescreen::view_left,
     video::{H, LETTERS, RGB, W, glyph},
 };
 use bytemuck::{Pod, Zeroable};

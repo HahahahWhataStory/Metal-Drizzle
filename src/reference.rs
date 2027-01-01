@@ -2,8 +2,8 @@
 //! layout. Each block covers 300 frames of picture, sound and game state.
 use crate::ram::*;
 use crate::{
+    game::Cheat,
     machine::Machine,
-    play::cheats::Cheat,
     trace::is_state,
     video::{H, W},
 };

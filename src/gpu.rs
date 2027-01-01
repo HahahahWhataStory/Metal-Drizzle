@@ -428,8 +428,8 @@ fn instance(backends: Backends) -> Instance {
 mod tests {
     use super::*;
     use crate::{
+        game::{MAX_WIDTH, view_left},
         machine::Machine,
-        play::widescreen::{MAX_WIDTH, view_left},
         reference::pad,
     };
 

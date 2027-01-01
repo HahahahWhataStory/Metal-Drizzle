@@ -4,8 +4,8 @@ mod bindings;
 mod controllers;
 mod data;
 mod first_launch;
+mod game;
 mod gpu;
-mod play;
 mod ram;
 #[rustfmt::skip]
 #[allow(clippy::all, unused_variables)]

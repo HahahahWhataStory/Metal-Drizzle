@@ -1,6 +1,6 @@
 use crate::{
     data::{ARENA, Content, Data},
-    play::{cheats::Cheats, sound::OwnChip, stage_start::Pause},
+    game::{Cheats, OwnChip, Pause},
     ram::RAM_SIZE,
     tables::Table,
     video::{Column, Video},

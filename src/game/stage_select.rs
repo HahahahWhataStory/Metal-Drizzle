@@ -104,7 +104,7 @@ impl Machine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::play::cheats::Cheat;
+    use crate::game::Cheat;
 
     fn game() -> Machine {
         Machine::load(&std::fs::read("../Metal Storm (USA).nes").unwrap()).unwrap()
