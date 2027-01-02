@@ -1,0 +1,81 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "repo": "HahahahWhataStory/Metal-Drizzle",
+  "name": "Metal Drizzle",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your Metal Storm (USA) ROM (.nes, or zipped)",
+      "help": "Only the original USA release works, not the Japanese one or a modified ROM.",
+      "role": "game",
+      "formats": [{ "type": "file", "extensions": ["nes", "zip"] }],
+      "dumps": [{ "name": "USA", "size": 393232, "crc32": "98cefa51" }]
+    }
+  ],
+  "prepare": {
+    "program": ["metal-drizzle.exe", "metal-drizzle"],
+    "args": ["--prepare", "--game={input:game}", "--data={data}"],
+    "label": "Graphics, maps and sound from your ROM",
+    "done": ["{data}/assets/version.txt"],
+    "keeps_copy": true
+  },
+  "start": {
+    "program": ["metal-drizzle.exe", "metal-drizzle"],
+    "args": ["--data={data}"],
+    "opens": "game"
+  },
+  "config": [
+    {
+      "format": "json",
+      "file": [{ "path": "{data}/settings.json" }]
+    }
+  ],
+  "settings": [
+    {
+      "id": "display",
+      "label": "Display",
+      "help": "Play in a resizable window or fullscreen.",
+      "choices": [
+        { "label": "Window", "set": { "fullscreen": "false" } },
+        { "label": "Fullscreen", "set": { "fullscreen": "true" } }
+      ],
+      "defaults": { "fullscreen": "false" }
+    },
+    {
+      "id": "widescreen",
+      "label": "Widescreen",
+      "help": "Shows more of the stage on both sides, up to 16:9. Enemies can become active farther away and fire earlier.",
+      "choices": [
+        { "label": "Off", "set": { "widescreen": "false" } },
+        { "label": "On", "set": { "widescreen": "true" } }
+      ],
+      "defaults": { "widescreen": "false" }
+    },
+    {
+      "id": "full_music",
+      "label": "Full Music",
+      "help": "Keeps every music part playing during sound effects.",
+      "choices": [
+        { "label": "On", "set": { "full_music": "true" } },
+        { "label": "Off", "set": { "full_music": "false" } }
+      ],
+      "defaults": { "full_music": "true" }
+    }
+  ],
+  "saves": ["{data}/settings.json"],
+  "folders": {
+    "game": [{ "path": "{data}/assets" }]
+  },
+  "system": {
+    "windows": {
+      "graphics": { "vulkan": "1.0" },
+      "minimum": { "gpu": "Needs a Vulkan-capable graphics driver" }
+    },
+    "linux": {
+      "glibc": "2.39",
+      "graphics": { "vulkan": "1.0" },
+      "minimum": { "gpu": "Needs a Vulkan-capable graphics driver" }
+    }
+  }
+}
