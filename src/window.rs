@@ -8,12 +8,13 @@ use crate::{
     machine::Machine,
     menu::{Controls, Input, Menu, Request},
     scene::Scene,
-    settings::{self, Display, Settings},
+    settings::{Display, Settings},
     trace,
     video::{H, W},
 };
 use std::{
     collections::HashSet,
+    path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -50,7 +51,8 @@ struct App {
     focused: bool,
     widescreen: bool,
     full_music: bool,
-    /// What the settings file holds.
+    /// The settings file and what it holds.
+    settings_file: PathBuf,
     saved: Settings,
     /// Whether Alt, or Option on a Mac, is down.
     alt: bool,
@@ -74,6 +76,7 @@ pub fn run(
     events: EventLoop<()>,
     game: Machine,
     graphics: Option<wgpu::Backends>,
+    settings_file: PathBuf,
 ) -> Result<(), String> {
     let trace = if cfg!(debug_assertions) {
         trace::Recorder::create()
@@ -82,7 +85,7 @@ pub fn run(
     } else {
         None
     };
-    let saved = Settings::load(settings::FILE.as_ref());
+    let saved = Settings::load(&settings_file);
     let mut app = App {
         game,
         graphics,
@@ -102,6 +105,7 @@ pub fn run(
         alt: false,
         reshape: saved.display.fullscreen,
         unsized_window: saved.display.fullscreen,
+        settings_file,
         saved,
         down: HashSet::new(),
         pressed: Vec::new(),
@@ -394,8 +398,8 @@ impl App {
         if let Some((window, _)) = &self.screen {
             window.set_cursor_visible(!settings.display.fullscreen);
         }
-        if let Err(e) = settings.save(settings::FILE.as_ref()) {
-            eprintln!("Cannot save {}: {e}", settings::FILE);
+        if let Err(e) = settings.save(&self.settings_file) {
+            eprintln!("Cannot save {}: {e}", self.settings_file.display());
         }
         self.saved = settings;
     }

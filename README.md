@@ -2,7 +2,7 @@
 
 Metal Drizzle is a native Rust port of **Metal Storm** for the NES. It runs on Windows, macOS, and Linux, with optional widescreen play, uninterrupted music, and remappable keyboard and controller inputs.
 
-**You’ll need your own uncompressed `.nes` ROM of Metal Storm (USA) for the first launch.** The download contains the executable only.
+**You’ll need your own `.nes` ROM of Metal Storm (USA) for the first launch, as it is or in a `.zip`.** The download does not contain any game files.
 
 ## Download and play
 
@@ -19,6 +19,8 @@ Open **Releases** on this repository’s GitHub page and download the archive fo
 3. Select your ROM when prompted. The game verifies the US release and extracts its graphics, maps, and sound into `assets/`.
 
 Launch from the same folder each time. The game reads `assets/` and saves your preferences in `settings.json` in the current working directory. When updating, replace the executable and keep those files.
+
+To keep them somewhere else, start the game with `--data <folder>`. To choose the ROM without a dialog, add `--game <path>`.
 
 ### Graphics and controllers
 

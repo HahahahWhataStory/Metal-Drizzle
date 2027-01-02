@@ -26,6 +26,12 @@ const ROM: &str = "0c38fe5bf1d049b868f4d746cf804b18852ad8b2724c58603bed85e22418c
 /// The same without the sixteen bytes that emulators add in front.
 const CARTRIDGE: &str = "2fbbc465fc239b483cb89582f75451b21276d97868d67f3d8d89c2269fec5e37";
 const MUSIC: &str = "sound/music.txt";
+/// Raise this when the extracted files change, so that launchers extract them again.
+const VERSION: &str = "1";
+/// What `prepare` adds to the folder: the version above and the cartridge image,
+/// so that a later version can extract again without asking for it.
+const VERSION_FILE: &str = "version.txt";
+const KEPT_ROM: &str = "cartridge.nes";
 
 /// Explain what is wrong with a file that is not the expected cartridge image.
 pub fn check(rom: &[u8]) -> Result<(), String> {
@@ -237,6 +243,47 @@ fn load(folder: &Path) -> Result<Content, String> {
     Ok(content)
 }
 
+fn beside(folder: &Path, name: &str) -> PathBuf {
+    PathBuf::from(format!("{}.{name}", folder.display()))
+}
+
+/// Extract the folder ahead of the first launch, unless it is up to date. Without
+/// a cartridge image, this uses the one kept last time.
+pub fn prepare(
+    folder: &Path,
+    rom: Option<Vec<u8>>,
+    progress: impl Fn(f32, &str),
+) -> Result<(), String> {
+    let version = std::fs::read_to_string(folder.join(VERSION_FILE));
+    if version.is_ok_and(|v| v.trim() == VERSION) && load(folder).is_ok() {
+        progress(1.0, "Already built");
+        return Ok(());
+    }
+    let rom = rom.or_else(|| std::fs::read(folder.join(KEPT_ROM)).ok());
+    let rom = rom.ok_or("Setting up the game needs your Metal Storm (USA) cartridge image.")?;
+    let content = from_rom(&rom)?;
+    progress(0.1, "Extracting graphics, maps and sound");
+    let (partial, old) = (beside(folder, "partial"), beside(folder, "old"));
+    // An earlier run may have been stopped halfway.
+    let _ = std::fs::remove_dir_all(&partial);
+    save(&content, &partial)?;
+    let root = partial.clone();
+    let files = &mut Files { root };
+    files.write(KEPT_ROM, &rom)?;
+    files.write(VERSION_FILE, VERSION.as_bytes())?;
+    progress(0.8, "Checking the extracted files");
+    load(&partial)?;
+    // The player may have edited the previous files, so set them aside.
+    let failed = |e: std::io::Error| format!("{}: {e}", folder.display());
+    if folder.exists() {
+        let _ = std::fs::remove_dir_all(&old);
+        std::fs::rename(folder, &old).map_err(failed)?;
+    }
+    std::fs::rename(&partial, folder).map_err(failed)?;
+    progress(1.0, "Ready to play");
+    Ok(())
+}
+
 /// Load the folder. If it does not exist, create it from the cartridge.
 pub fn open(
     folder: &Path,
@@ -247,7 +294,7 @@ pub fn open(
         let data = rom()?;
         // Move the folder into place once complete, so that an interrupted
         // launch starts over.
-        let partial = PathBuf::from(format!("{}.partial", folder.display()));
+        let partial = beside(folder, "partial");
         save(&from_rom(&data)?, &partial)?;
         let _ = std::fs::remove_dir(folder);
         std::fs::rename(&partial, folder).map_err(|e| format!("{}: {e}", folder.display()))?;
@@ -326,6 +373,32 @@ mod tests {
             same!(movements movement_list aim music scenes screens demos chr);
             assert!(content == original);
         }
+        std::fs::remove_dir_all(path).unwrap();
+    }
+    #[test]
+    #[ignore = "requires local US cartridge"]
+    fn prepares_only_when_needed() {
+        let path = folder("prepare");
+        let run = |rom| {
+            let last = std::cell::RefCell::new(String::new());
+            prepare(&path, rom, |_, text| *last.borrow_mut() = text.into())?;
+            Ok::<_, String>(last.into_inner())
+        };
+        assert!(run(None).unwrap_err().contains("cartridge image"));
+        // Left behind by a run that was stopped.
+        std::fs::create_dir_all(beside(&path, "partial").join("stages/99.tmj")).unwrap();
+        assert_eq!(run(Some(cartridge().unwrap())).unwrap(), "Ready to play");
+        assert!(!path.join("stages/99.tmj").exists());
+        assert_eq!(run(None).unwrap(), "Already built");
+        // Another version, and then a damaged file.
+        for file in [VERSION_FILE, MUSIC] {
+            std::fs::write(path.join(file), "0").unwrap();
+            assert_eq!(run(None).unwrap(), "Ready to play");
+            let old = std::fs::read(beside(&path, "old").join(file)).unwrap();
+            assert_eq!(old, b"0");
+        }
+        assert!(open(&path, || panic!()).is_ok());
+        std::fs::remove_dir_all(beside(&path, "old")).unwrap();
         std::fs::remove_dir_all(path).unwrap();
     }
     #[test]
