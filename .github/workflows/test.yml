@@ -65,13 +65,13 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path dist
-          Compress-Archive -Path target/release/metal-drizzle.exe -DestinationPath dist/metal-drizzle-${{ matrix.platform }}.zip
+          Compress-Archive -Path target/release/metal-drizzle.exe, recomplauncher.json -DestinationPath dist/metal-drizzle-${{ matrix.platform }}.zip
 
       - name: Package Linux
         if: inputs.package && runner.os == 'Linux'
         run: |
           mkdir dist
-          tar -czf dist/metal-drizzle-${{ matrix.platform }}.tar.gz -C target/release metal-drizzle
+          tar -czf dist/metal-drizzle-${{ matrix.platform }}.tar.gz -C target/release metal-drizzle -C "$GITHUB_WORKSPACE" recomplauncher.json
 
       - name: Package macOS for Apple Silicon and Intel
         if: inputs.package && runner.os == 'macOS'
@@ -83,7 +83,7 @@ jobs:
           lipo universal/metal-drizzle -verify_arch arm64
           lipo universal/metal-drizzle -verify_arch x86_64
           codesign --force --sign - universal/metal-drizzle
-          tar -czf dist/metal-drizzle-${{ matrix.platform }}.tar.gz -C universal metal-drizzle
+          tar -czf dist/metal-drizzle-${{ matrix.platform }}.tar.gz -C universal metal-drizzle -C "$GITHUB_WORKSPACE" recomplauncher.json
 
       - name: Upload release archive
         if: inputs.package
